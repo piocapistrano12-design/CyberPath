@@ -1,0 +1,103 @@
+/* Datamatics Field: black ground, white hairlines, mono figures, colour only for state. Same look as the Mac app. */
+:root {
+  --ground: #000; --line: rgba(255,255,255,.32); --muted: rgba(255,255,255,.62); --accent: #fff;
+  --ok: #4CC38A; --warn: #E9B44C; --critical: #EF6B5E;
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--ground); color: #fff; font: 16px/1.45 var(--sans); }
+body { display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+.muted { color: var(--muted); }
+.critical { color: var(--critical); }
+.mono { font-family: var(--mono); }
+h2 { font-size: 20px; margin: 0 0 12px; }
+h3 { font-size: 16px; margin: 14px 0 4px; }
+p { margin: 8px 0 0; }
+a { color: var(--accent); }
+
+nav { display: flex; gap: 0; border-bottom: 1px solid var(--line); padding: 0 20px; flex: none; }
+nav button { background: none; border: 0; color: var(--muted); font: 600 15px var(--mono); text-transform: uppercase;
+  letter-spacing: .04em; padding: 14px 18px; border-bottom: 2px solid transparent; cursor: pointer; }
+nav button[aria-selected="true"] { color: #fff; border-bottom-color: #fff; }
+nav button:hover { color: #fff; }
+
+main { flex: 1; overflow: auto; }
+.tab { padding: 20px; max-width: 1200px; margin: 0 auto; min-height: 100%; }
+.cols { display: flex; gap: 16px; align-items: flex-start; }
+.col { flex: 1; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.col.side { flex: 0 0 360px; }
+.panel { background: #000; border: 1px solid var(--line); padding: 16px; position: relative; }
+.panel + .panel { margin-top: 0; }
+#tasks .panel, #reminders .panel, #links .panel { margin-bottom: 16px; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.row:first-child { margin-top: 0; }
+.spacer { flex: 1; }
+
+/* Binary field: faint, still 0s and 1s behind the Focus panels (panels are solid, so text never sits on digits). */
+.binary { background-image: url("binary.svg"); background-size: 420px 216px; }
+
+button { font: 15px var(--sans); color: #fff; background: #000; border: 1px solid var(--line); padding: 8px 14px; cursor: pointer; border-radius: 0; }
+button:hover:not(:disabled) { border-color: #fff; }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: #fff; color: #000; border-color: #fff; font-weight: 600; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.tag { display: inline-flex; align-items: center; gap: 6px; font: 700 13px var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+.tag i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+.status { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+#statusIcon { font-size: 38px; }
+#statusWord { font-size: 56px; font-weight: 700; line-height: 1.1; }
+#banner { margin-top: 10px; padding: 10px; background: rgba(255,255,255,.1); }
+#banner.alarm { color: #000; font-weight: 700; }
+#statusPanel.alarm { border-width: 2px; }
+
+.meters { display: flex; gap: 20px; }
+.meter { flex: 1; }
+.label { font-weight: 500; font-size: 17px; }
+.figure { font: 600 34px var(--mono); letter-spacing: -1.5px; margin: 2px 0 6px; }
+.bar { height: 6px; background: rgba(255,255,255,.12); margin: 8px 0 6px; }
+.bar i { display: block; height: 100%; width: 0; background: #fff; }
+
+#camBox { height: 158px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); overflow: hidden; }
+#video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+
+#week .day { display: grid; grid-template-columns: 44px 1fr 74px; align-items: center; gap: 8px; font: 13px var(--mono); margin-top: 6px; }
+#week .day.today { font-weight: 700; }
+#week .bars { display: flex; gap: 2px; height: 14px; }
+#week .bars i { flex: 1; background: rgba(255,255,255,.14); }
+#week .bars i.on { background: #fff; }
+#week .bars i.goal { outline: 1px solid var(--muted); }
+#week .met .bars i.on { background: var(--ok); }
+
+#events .ev { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; }
+#events .ev:first-child { margin-top: 0; }
+
+/* Tasks */
+.phase h2 { display: flex; align-items: center; gap: 10px; font-size: 18px; }
+.task { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.1); }
+.task:first-of-type { border-top: 0; }
+.task.done span { color: var(--muted); text-decoration: line-through; }
+.task span { flex: 1; }
+input[type="checkbox"] { width: 18px; height: 18px; accent-color: #fff; }
+label.check { display: flex; gap: 10px; align-items: center; }
+
+/* Quiz */
+.question { font-size: 22px; font-weight: 700; max-width: 680px; margin: 12px 0; }
+.answer { display: flex; justify-content: space-between; width: 100%; max-width: 680px; text-align: left; margin-top: 8px; padding: 12px 14px; }
+.answer.right { border-color: var(--ok); color: var(--ok); }
+.answer.wrong { border-color: var(--critical); color: var(--critical); }
+
+/* Reminders and links */
+input[type="time"] { font: 16px var(--mono); background: #000; color: #fff; border: 1px solid var(--line); padding: 6px 8px; color-scheme: dark; }
+.date { display: grid; grid-template-columns: 130px 1fr; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.1); }
+.date.past { color: var(--muted); }
+.link { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.1); }
+.link a { cursor: pointer; }
+.link div { color: var(--muted); font: 13px var(--mono); word-break: break-all; }
+
+dialog { background: #000; color: #fff; border: 1px solid #fff; padding: 20px; width: min(640px, 90vw); }
+dialog::backdrop { background: rgba(0,0,0,.7); }
+textarea { width: 100%; font: 14px var(--mono); background: #000; color: #fff; border: 1px solid var(--line); padding: 8px; resize: vertical; }

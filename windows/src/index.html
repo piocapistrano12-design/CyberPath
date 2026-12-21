@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file: blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; media-src 'self' blob: mediastream:; img-src 'self' file: data:; connect-src 'self' file: data: blob:; worker-src blob: file:">
+<title>CyberPath</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav role="tablist" aria-label="Sections">
+  <button role="tab" data-tab="focus" aria-selected="true">Focus</button>
+  <button role="tab" data-tab="tasks">Tasks</button>
+  <button role="tab" data-tab="quiz">Exercises</button>
+  <button role="tab" data-tab="reminders">Reminders</button>
+  <button role="tab" data-tab="links">Links</button>
+</nav>
+
+<main>
+  <!-- Focus -->
+  <section id="focus" class="tab binary">
+    <div class="cols">
+      <div class="col">
+        <div class="panel" id="statusPanel">
+          <div class="row">
+            <span class="tag" id="sessionTag"><i></i><b>No session</b></span>
+            <span class="muted mono" id="since"></span>
+            <span class="spacer"></span>
+            <span id="lockIcon" class="muted" hidden title="">&#128274;</span>
+          </div>
+          <div class="status"><span id="statusIcon" aria-hidden="true">&#9790;</span><span id="statusWord">Off</span></div>
+          <p class="muted" id="hint">Start a session before you play a lesson video.</p>
+          <div id="banner" hidden></div>
+          <p id="cameraError" class="critical" hidden></p>
+          <div class="row">
+            <button class="primary" id="toggle">Start focus session</button>
+            <button id="calibrate" disabled title="Sit the way you study, look at the video, then press Calibrate.">Calibrate</button>
+          </div>
+          <p class="muted" id="unlockHint" hidden></p>
+        </div>
+        <div class="panel meters">
+          <div class="meter"><div class="muted label">Today</div><div class="figure" id="todayFig">0 h 0 m</div>
+            <div class="bar"><i id="todayBar"></i></div><div class="muted" id="todayCap"></div></div>
+          <div class="meter"><div class="muted label">Last 7 days</div><div class="figure" id="weekFig">0 h 0 m</div>
+            <div class="bar"><i id="weekBar"></i></div><div class="muted">of your 15 h goal</div></div>
+        </div>
+        <div class="panel" id="lockPanel">
+          <label class="check"><input type="checkbox" id="lockOn"> Study lock: block other apps and sites during a session</label>
+          <div class="row">
+            <button id="editAllowed">Allowed apps and sites…</button>
+            <button id="testAlarm">Test alarm</button>
+          </div>
+        </div>
+      </div>
+      <div class="col side">
+        <div class="panel">
+          <div id="camBox"><video id="video" muted playsinline hidden></video><span id="camOff" class="muted">camera off</span></div>
+          <p class="muted" id="camTip" hidden>Tip: sit the way you study, look at the screen, press Calibrate once.</p>
+          <p class="muted">The camera runs only during a session. Frames are checked on this PC and never saved or sent.</p>
+        </div>
+        <div class="panel" aria-label="Focus time for the last 7 days">
+          <div class="muted label">Last 7 days</div>
+          <div id="week"></div>
+          <p class="muted">One bar = 15 min. 8 bars = 2 h goal, green when met.</p>
+        </div>
+        <div class="panel" id="eventsPanel" hidden><div id="events"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tasks -->
+  <section id="tasks" class="tab" hidden>
+    <div class="panel">
+      <div class="row"><strong id="taskCount"></strong><span class="spacer"></span><span class="tag" id="nowTag"><i></i><b></b></span></div>
+      <div class="bar"><i id="taskBar"></i></div>
+    </div>
+    <div id="phases"></div>
+  </section>
+
+  <!-- Exercises -->
+  <section id="quiz" class="tab" hidden><div class="panel" id="quizBox"></div></section>
+
+  <!-- Reminders -->
+  <section id="reminders" class="tab" hidden>
+    <div class="panel">
+      <h2>Daily study reminder</h2>
+      <div class="row"><label for="remindTime">Time</label><input type="time" id="remindTime" value="19:00">
+        <button class="primary" id="remindOn">Turn on reminders</button></div>
+      <p class="muted" id="remindMsg"></p>
+      <p class="muted">Windows shows reminders while CyberPath runs. Turning reminders on also starts CyberPath in the tray when Windows starts.</p>
+    </div>
+    <div class="panel"><h2>Roadmap dates</h2><div id="dates"></div></div>
+  </section>
+
+  <!-- Links -->
+  <section id="links" class="tab" hidden><div id="linkGroups"></div></section>
+</main>
+
+<dialog id="allowed">
+  <h2>Allowed during a session</h2>
+  <h3>Apps</h3>
+  <p class="muted">Process names, separated by commas (chrome, code, discord). File Explorer, Settings, Task Manager and the taskbar are always allowed.</p>
+  <textarea id="appsRaw" rows="3"></textarea>
+  <h3>Sites</h3>
+  <p class="muted">Separate with commas. Subdomains count too. Tabs are checked in Chrome, Edge, Brave and Firefox.</p>
+  <textarea id="sitesRaw" rows="6"></textarea>
+  <div class="row"><button id="resetSites">Reset to course sites</button><span class="spacer"></span><button class="primary" id="doneAllowed">Done</button></div>
+</dialog>
+
+<script src="data.js"></script>
+<script src="logic.js"></script>
+<script type="module" src="renderer.js"></script>
+</body>
+</html>

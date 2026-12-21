@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>local.cyberpath.app</string>
+	<key>CFBundleName</key><string>CyberPath</string>
+	<key>CFBundleDisplayName</key><string>CyberPath</string>
+	<key>CFBundleExecutable</key><string>CyberPath</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSCameraUsageDescription</key><string>CyberPath checks whether you are at the screen during a focus session. Frames stay on this Mac and are never saved or sent.</string>
+	<key>NSAppleEventsUsageDescription</key><string>During a study session CyberPath reads the address of the browser tab in front and closes it if the site is not on your study list.</string>
+</dict>
+</plist>

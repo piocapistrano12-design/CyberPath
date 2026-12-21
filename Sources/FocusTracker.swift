@@ -1,0 +1,343 @@
+import AppKit
+import AVFoundation
+import UserNotifications
+import Vision
+
+enum Presence: String {
+    case off = "Off", present = "Focused", distracted = "Distracted", away = "Away"
+
+    var symbol: String {
+        switch self {
+        case .off: return "moon.zzz"
+        case .present: return "eye"
+        case .distracted: return "exclamationmark.triangle"
+        case .away: return "person.fill.questionmark"
+        }
+    }
+}
+
+enum Sample {
+    case noFace
+    case face(yaw: Double, pitch: Double) // radians, from Vision
+}
+
+/// Pure focus logic, kept free of the camera so `--selftest` can check it.
+struct FocusState {
+    var awayAfter: TimeInterval = 10       // no face this long = Away
+    var distractedAfter: TimeInterval = 8  // looking away this long = Distracted
+    var maxYaw = 0.45                      // about 26 degrees left/right of calibrated pose
+    var maxPitch = 0.35                    // about 20 degrees up/down (phone in lap)
+    var realertEvery: TimeInterval = 60
+    var baselineYaw = 0.0, baselinePitch = 0.0
+
+    private(set) var status: Presence = .present
+    private(set) var focusedSeconds: TimeInterval = 0
+    private var noFaceSince: Date?
+    private var lookAwaySince: Date?
+    private var lastAlert: Date?
+    private var lastTick: Date?
+
+    /// Feeds one camera sample. Returns an alert message when the user should be warned.
+    mutating func update(_ sample: Sample, at now: Date) -> String? {
+        // Gaps over 2 s (Mac asleep, camera stall) are not counted as focus time.
+        if let last = lastTick, status == .present { focusedSeconds += min(now.timeIntervalSince(last), 2) }
+        lastTick = now
+
+        switch sample {
+        case .noFace:
+            if noFaceSince == nil { noFaceSince = now }
+            lookAwaySince = nil
+        case let .face(yaw, pitch):
+            noFaceSince = nil
+            let lookingAtScreen = abs(yaw - baselineYaw) <= maxYaw && abs(pitch - baselinePitch) <= maxPitch
+            if lookingAtScreen { lookAwaySince = nil } else if lookAwaySince == nil { lookAwaySince = now }
+        }
+
+        var next = Presence.present
+        if let s = noFaceSince, now.timeIntervalSince(s) >= awayAfter { next = .away }
+        else if let s = lookAwaySince, now.timeIntervalSince(s) >= distractedAfter { next = .distracted }
+
+        defer { status = next }
+        guard next != .present else { lastAlert = nil; return nil }
+        let due = next != status || lastAlert.map { now.timeIntervalSince($0) >= realertEvery } ?? true
+        guard due else { return nil }
+        lastAlert = now
+        return next == .away ? "You left the camera. Come back and keep studying." : "You look distracted. Eyes back on the lesson."
+    }
+
+    static func selfTest() {
+        let t0 = Date(timeIntervalSince1970: 0)
+        var s = FocusState()
+        var alerts: [String] = []
+        func run(_ sample: Sample, _ from: Int, _ to: Int) {
+            for i in from..<to { if let a = s.update(sample, at: t0 + TimeInterval(i)) { alerts.append(a) } }
+        }
+        run(.face(yaw: 0, pitch: 0), 0, 30)
+        precondition(s.status == .present && alerts.isEmpty, "looking at screen should be Focused")
+        precondition(abs(s.focusedSeconds - 29) < 0.01, "29 s focused, got \(s.focusedSeconds)")
+
+        run(.noFace, 30, 45)                     // leaves at t=30
+        precondition(s.status == .away && alerts.count == 1, "Away after 10 s, one alert")
+        run(.noFace, 45, 101)
+        precondition(alerts.count == 2, "re-alert 60 s after first Away alert")
+
+        run(.face(yaw: 0, pitch: 0), 101, 105)
+        precondition(s.status == .present, "back to Focused")
+        run(.face(yaw: 0, pitch: 0.8), 105, 114) // looks down at a phone
+        precondition(s.status == .distracted && alerts.count == 3, "Distracted after 8 s, one alert")
+        run(.face(yaw: 0, pitch: 0.8), 114, 120)
+        precondition(alerts.count == 3, "no repeat alert inside 60 s")
+
+        var c = FocusState()
+        c.baselineYaw = 0.5                      // camera off to one side
+        _ = c.update(.face(yaw: 0.6, pitch: 0), at: t0)
+        _ = c.update(.face(yaw: 0.6, pitch: 0), at: t0 + 20)
+        precondition(c.status == .present, "calibrated pose counts as Focused")
+        print("FocusState self-test passed")
+    }
+}
+
+/// Seconds of focus per day, stored on this Mac only.
+let dailyGoal: TimeInterval = 2 * 3600
+
+enum Stats {
+    private static func key(_ d: Date) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        return "focus-" + f.string(from: d)
+    }
+    static func add(_ seconds: TimeInterval, on day: Date = Date()) {
+        let k = key(day)
+        UserDefaults.standard.set(UserDefaults.standard.double(forKey: k) + seconds, forKey: k)
+    }
+    static func seconds(on day: Date) -> TimeInterval { UserDefaults.standard.double(forKey: key(day)) }
+    static func lastSevenDays() -> TimeInterval {
+        (0..<7).reduce(0) { $0 + seconds(on: Calendar.current.date(byAdding: .day, value: -$1, to: Date())!) }
+    }
+}
+
+/// Harsh two-tone klaxon, synthesized so it needs no sound file: 740/523 Hz with odd harmonics, 1.8 s.
+enum Klaxon {
+    private static let engine = AVAudioEngine()
+    private static let player = AVAudioPlayerNode()
+    private static var ready = false
+    static let buffer: AVAudioPCMBuffer = {
+        let rate = 44_100.0, seconds = 1.8, step = 0.3
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * seconds))!
+        b.frameLength = b.frameCapacity
+        let out = b.floatChannelData![0]
+        var phase = 0.0
+        for i in 0..<Int(b.frameLength) {
+            let t = Double(i) / rate
+            phase += 2 * .pi * (Int(t / step) % 2 == 0 ? 740 : 523) / rate
+            let wave = sin(phase) + 0.5 * sin(3 * phase) + 0.3 * sin(5 * phase) // odd harmonics = buzzy, alarm-like
+            let fade = min(1, t.truncatingRemainder(dividingBy: step) / 0.01) * min(1, (seconds - t) / 0.05) // no clicks
+            out[i] = Float(max(-1, min(1, wave)) * 0.5 * fade)
+        }
+        return b
+    }()
+
+    static func play() {
+        if !ready {
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: buffer.format)
+            ready = (try? engine.start()) != nil
+            if !ready { NSSound(named: "Basso")?.play(); return }
+        }
+        player.stop()
+        player.scheduleBuffer(buffer)
+        player.play()
+    }
+
+    static func selfTest() {
+        let samples = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+        let peak = samples.map { abs($0) }.max() ?? 0
+        precondition(peak > 0.3 && peak <= 0.5, "klaxon must be loud but never clip, peak \(peak)")
+        print("Klaxon self-test passed")
+    }
+}
+
+enum Alerts {
+    /// harsh: the klaxon for leaving or looking away; gentle chime for good news like a reached goal.
+    static func fire(_ text: String, harsh: Bool = true) {
+        if harsh { Klaxon.play() } else { NSSound(named: "Glass")?.play() }
+        NSApp.requestUserAttention(.criticalRequest)
+        let c = UNMutableNotificationContent()
+        c.title = "CyberPath focus"
+        c.body = text
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+    }
+}
+
+/// One line in the Focus tab's event log, tagged by severity like a SOC alert.
+struct FocusEvent: Identifiable {
+    enum Level: String { case info = "INFO", medium = "MED", high = "HIGH" }
+    let id = UUID()
+    let time = Date()
+    let level: Level
+    let text: String
+}
+
+final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    @Published private(set) var status: Presence = .off
+    @Published private(set) var todaySeconds = Stats.seconds(on: Date())
+    @Published private(set) var weekSeconds = Stats.lastSevenDays()
+    @Published var banner: String?
+    @Published var cameraError: String?
+    @Published private(set) var events: [FocusEvent] = []
+    @Published private(set) var since: Date?
+
+    func log(_ level: FocusEvent.Level, _ text: String) {
+        events.insert(FocusEvent(level: level, text: text), at: 0)
+        if events.count > 6 { events.removeLast() }
+    }
+
+    let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "cyberpath.camera")
+    private var state = FocusState()      // touched only on `queue`
+    private var lastPose = (yaw: 0.0, pitch: 0.0)
+    private var lastProcessed = Date.distantPast
+    private var configured = false
+    private var activity: NSObjectProtocol?
+    private lazy var lock = StudyLock { [weak self] text in self?.banner = text; self?.log(.medium, text); Alerts.fire(text) }
+
+    var running: Bool { status != .off }
+
+    // Relaunch guard: while a locked session runs, a watcher process reopens CyberPath if it is
+    // force quit, and the session resumes. The file holds today's date so the lock ends at midnight.
+    static let lockFile = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/CyberPath/session-lock")
+    private static var today: String { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date()) }
+    static var lockedToday: Bool { (try? String(contentsOf: lockFile, encoding: .utf8)) == today }
+    private var watcherStarted = false
+
+    override init() {
+        super.init()
+        if Self.lockedToday { DispatchQueue.main.async { self.start() } } // reopened after a force quit
+    }
+
+    func armRelaunch() {
+        try? FileManager.default.createDirectory(at: Self.lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Self.today.write(to: Self.lockFile, atomically: true, encoding: .utf8)
+        guard !watcherStarted else { return }
+        watcherStarted = true
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", """
+            while kill -0 "$1" 2>/dev/null; do sleep 2; done
+            [ "$(cat "$2" 2>/dev/null)" = "$(date +%Y-%m-%d)" ] && open -b local.cyberpath.app
+            """, "sh", String(ProcessInfo.processInfo.processIdentifier), Self.lockFile.path]
+        try? p.run()
+    }
+
+    static func disarmRelaunch() { try? FileManager.default.removeItem(at: lockFile) }
+    /// With the study lock on, a session cannot be stopped or the app quit before today's 2 h.
+    var stopLocked: Bool { running && StudyLock.enabled && todaySeconds < dailyGoal }
+    var unlockHint: String { "Stop unlocks after 2 h of focus today (\(hoursMinutes(dailyGoal - todaySeconds)) left)." }
+
+    func start() {
+        AVCaptureDevice.requestAccess(for: .video) { granted in
+            DispatchQueue.main.async {
+                guard granted else {
+                    self.cameraError = "Camera access is off. Turn it on in System Settings > Privacy & Security > Camera > CyberPath."
+                    return
+                }
+                self.activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Focus tracking")
+                self.queue.async { self.startSession() }
+            }
+        }
+    }
+
+    func stop() {
+        queue.async {
+            self.session.stopRunning()
+            DispatchQueue.main.async {
+                self.status = .off
+                self.banner = nil
+                self.lock.stop()
+                self.since = nil
+                Self.disarmRelaunch()
+                if let a = self.activity { ProcessInfo.processInfo.endActivity(a); self.activity = nil }
+            }
+        }
+    }
+
+    /// Saves the current head pose as "looking at the screen".
+    func calibrate() {
+        queue.async {
+            self.state.baselineYaw = self.lastPose.yaw
+            self.state.baselinePitch = self.lastPose.pitch
+            UserDefaults.standard.set([self.lastPose.yaw, self.lastPose.pitch], forKey: "baseline")
+            DispatchQueue.main.async { self.banner = "Calibrated: this pose now counts as focused." }
+        }
+    }
+
+    private func startSession() {
+        if !configured {
+            guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device) else {
+                DispatchQueue.main.async { self.cameraError = "No camera found." }
+                return
+            }
+            session.beginConfiguration()
+            session.sessionPreset = .medium
+            if session.canAddInput(input) { session.addInput(input) }
+            let output = AVCaptureVideoDataOutput()
+            output.alwaysDiscardsLateVideoFrames = true
+            output.setSampleBufferDelegate(self, queue: queue)
+            if session.canAddOutput(output) { session.addOutput(output) }
+            session.commitConfiguration()
+            configured = true
+        }
+        var fresh = FocusState()
+        if let b = UserDefaults.standard.array(forKey: "baseline") as? [Double], b.count == 2 {
+            fresh.baselineYaw = b[0]; fresh.baselinePitch = b[1]
+        }
+        state = fresh
+        session.startRunning()
+        DispatchQueue.main.async { self.cameraError = nil; self.status = .present; self.since = Date(); self.log(.info, "Session started"); self.lock.start()
+            if StudyLock.enabled, self.todaySeconds < dailyGoal { self.armRelaunch() } }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = Date()
+        guard now.timeIntervalSince(lastProcessed) >= 0.25, // 4 checks a second is plenty
+              let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lastProcessed = now
+
+        let request = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(cvPixelBuffer: pixels, options: [:]).perform([request])
+        let face = request.results?.max { $0.boundingBox.width < $1.boundingBox.width }
+
+        let sample: Sample
+        if let face {
+            lastPose = (face.yaw?.doubleValue ?? 0, face.pitch?.doubleValue ?? 0)
+            sample = .face(yaw: lastPose.yaw, pitch: lastPose.pitch)
+        } else {
+            sample = .noFace
+        }
+
+        let before = state.focusedSeconds
+        let alert = state.update(sample, at: now)
+        Stats.add(state.focusedSeconds - before)
+        let newStatus = state.status
+
+        DispatchQueue.main.async {
+            guard self.status != .off else { return } // stopped while this frame was in flight
+            if newStatus != self.status {
+                self.log(newStatus == .away ? .high : newStatus == .distracted ? .medium : .info, newStatus.rawValue)
+            }
+            self.status = newStatus
+            let wasUnderGoal = self.todaySeconds < dailyGoal
+            self.todaySeconds = Stats.seconds(on: Date())
+            if wasUnderGoal, self.todaySeconds >= dailyGoal { // fires once, the moment today's 2 h is reached
+                self.banner = "Goal reached: 2 h of focus today."
+                Self.disarmRelaunch()
+                Alerts.fire("Goal reached: 2 h of focus today.", harsh: false)
+            }
+            self.weekSeconds = Stats.lastSevenDays()
+            if let alert { self.banner = alert; Alerts.fire(alert) }
+            else if newStatus == .present, self.banner?.hasPrefix("You") == true { self.banner = nil }
+        }
+    }
+}

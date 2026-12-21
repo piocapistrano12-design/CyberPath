@@ -1,0 +1,350 @@
+// CyberPath for Windows: the page. Focus tracking with the camera, plus Tasks, Exercises, Reminders and Links.
+import { FaceLandmarker, FilesetResolver } from "../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
+
+const { PHASES, LINKS, QUIZ, REMINDERS } = window.CyberData;
+const { DAILY_GOAL, FocusState, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = window.Logic;
+const api = window.api || { send() {}, on() {}, lockedToday: async () => false, isWindows: false }; // plain browser preview
+const $ = id => document.getElementById(id);
+const store = {
+  get: (k, d) => { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); },
+  set: (k, v) => localStorage.setItem(k, JSON.stringify(v)),
+};
+const dayKey = d => `focus-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const secondsOn = d => store.get(dayKey(d), 0);
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+const weekSeconds = () => [0, 1, 2, 3, 4, 5, 6].reduce((s, n) => s + secondsOn(daysAgo(n)), 0);
+const timeHM = d => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+// ---------- Tabs ----------
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll(".tab").forEach(s => s.hidden = s.id !== b.dataset.tab);
+});
+
+// ---------- Alerts ----------
+let audio;
+function klaxon() {
+  audio = audio || new AudioContext();
+  const data = klaxonSamples(audio.sampleRate);
+  const buf = audio.createBuffer(1, data.length, audio.sampleRate);
+  buf.copyToChannel(data, 0);
+  const src = audio.createBufferSource(); src.buffer = buf; src.connect(audio.destination); src.start();
+}
+function chime() {
+  audio = audio || new AudioContext();
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.frequency.setValueAtTime(880, t); o.frequency.setValueAtTime(1320, t + 0.15);
+  g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.8);
+}
+// harsh: the klaxon for leaving or looking away; gentle chime for good news like a reached goal.
+function fire(text, harsh = true) {
+  harsh ? klaxon() : chime();
+  api.send("attention");
+  new Notification("CyberPath focus", { body: text, silent: true });
+}
+
+// ---------- Focus tracker ----------
+const HINTS = {
+  Off: "Start a session before you play a lesson video.",
+  Focused: "You are at the screen. Focus time is counting.",
+  Distracted: "Your head has been turned away for a while.",
+  Away: "No one is in front of the camera. Focus time is paused.",
+};
+const ICONS = { Off: "\u263E", Focused: "\u25C9", Distracted: "\u26A0", Away: "?" };
+const COLORS = { Off: "var(--muted)", Focused: "var(--ok)", Distracted: "var(--warn)", Away: "var(--critical)" };
+const LEVEL_COLORS = { INFO: "var(--muted)", MED: "var(--warn)", HIGH: "var(--critical)" };
+
+const T = { status: "Off", banner: null, cameraError: null, events: [], since: null, today: secondsOn(new Date()) };
+let fsm, landmarker, stream, timer, lastPose = { yaw: 0, pitch: 0 };
+
+const lockOn = () => store.get("studyLock", true);
+const stopLocked = () => T.status !== "Off" && lockOn() && T.today < DAILY_GOAL;
+const unlockHint = () => `Stop unlocks after 2 h of focus today (${hoursMinutes(DAILY_GOAL - T.today)} left).`;
+
+function log(level, text) {
+  T.events.unshift({ time: new Date(), level, text });
+  T.events.length = Math.min(T.events.length, 6);
+}
+
+async function loadLandmarker() {
+  const vision = await FilesetResolver.forVisionTasks("../node_modules/@mediapipe/tasks-vision/wasm");
+  return FaceLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: "../models/face_landmarker.task" },
+    runningMode: "VIDEO", numFaces: 1, outputFacialTransformationMatrixes: true,
+  });
+}
+
+async function start() {
+  T.cameraError = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+  } catch (e) {
+    T.cameraError = e.name === "NotFoundError" ? "No camera found."
+      : "Camera access is off. Turn it on in Settings > Privacy & security > Camera > Let desktop apps access your camera.";
+    return render();
+  }
+  const video = $("video");
+  try {
+    video.srcObject = stream; await video.play();
+    landmarker = landmarker || await loadLandmarker();
+  } catch (e) {
+    stream.getTracks().forEach(t => t.stop());
+    T.cameraError = "Face tracking could not start: " + e.message;
+    return render();
+  }
+  fsm = new FocusState();
+  const b = store.get("baseline", null);
+  if (b) { fsm.baselineYaw = b[0]; fsm.baselinePitch = b[1]; }
+  T.status = "Focused"; T.since = new Date(); log("INFO", "Session started");
+  if (lockOn()) {
+    api.send("lock-config", { apps: store.get("allowedApps", Rules.defaultApps), sites: store.get("allowedSites", Rules.defaultSites) });
+    api.send("lock-start");
+    if (T.today < DAILY_GOAL) api.send("arm");
+  }
+  timer = setInterval(tick, 250); // 4 checks a second is plenty
+  render();
+}
+
+function tick() {
+  const video = $("video");
+  if (video.readyState < 2) return;
+  const r = landmarker.detectForVideo(video, performance.now());
+  let sample = null;
+  const m = r.facialTransformationMatrixes && r.facialTransformationMatrixes[0];
+  if (m) { lastPose = poseFromMatrix(m.data); sample = lastPose; }
+  const before = fsm.focusedSeconds, prev = T.status;
+  const alert = fsm.update(sample, Date.now() / 1000);
+  const k = dayKey(new Date());
+  store.set(k, store.get(k, 0) + fsm.focusedSeconds - before);
+  T.status = fsm.status;
+  if (T.status !== prev) log(T.status === "Away" ? "HIGH" : T.status === "Distracted" ? "MED" : "INFO", T.status);
+  const wasUnder = T.today < DAILY_GOAL;
+  T.today = secondsOn(new Date());
+  if (wasUnder && T.today >= DAILY_GOAL) { // fires once, the moment today's 2 h is reached
+    T.banner = "Goal reached: 2 h of focus today.";
+    api.send("disarm");
+    fire(T.banner, false);
+  }
+  if (alert) { T.banner = alert; fire(alert); }
+  else if (T.status === "Focused" && T.banner && T.banner.startsWith("You")) T.banner = null;
+  render();
+}
+
+function stop() {
+  clearInterval(timer);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  $("video").srcObject = null;
+  T.status = "Off"; T.banner = null; T.since = null;
+  api.send("lock-stop"); api.send("disarm");
+  render();
+}
+
+function calibrate() {
+  store.set("baseline", [lastPose.yaw, lastPose.pitch]);
+  if (fsm) { fsm.baselineYaw = lastPose.yaw; fsm.baselinePitch = lastPose.pitch; }
+  T.banner = "Calibrated: this pose now counts as focused."; render();
+}
+
+const toggle = () => { if (T.status === "Off") start(); else if (!stopLocked()) stop(); };
+$("toggle").onclick = toggle;
+$("calibrate").onclick = calibrate;
+$("testAlarm").onclick = klaxon;
+$("lockOn").checked = lockOn();
+$("lockOn").onchange = e => { store.set("studyLock", e.target.checked); render(); };
+api.on("toggle", toggle);
+api.on("blocked", hint => { T.banner = hint; render(); });
+api.on("lock-event", text => { T.banner = text; log("MED", text); fire(text); render(); });
+
+// Allowed apps and sites
+$("editAllowed").onclick = () => {
+  $("appsRaw").value = store.get("allowedApps", Rules.defaultApps);
+  $("sitesRaw").value = store.get("allowedSites", Rules.defaultSites);
+  $("allowed").showModal();
+};
+$("resetSites").onclick = () => { $("sitesRaw").value = Rules.defaultSites; };
+$("doneAllowed").onclick = () => {
+  store.set("allowedApps", $("appsRaw").value); store.set("allowedSites", $("sitesRaw").value);
+  api.send("lock-config", { apps: $("appsRaw").value, sites: $("sitesRaw").value });
+  $("allowed").close();
+};
+
+function renderWeek() {
+  const rows = [];
+  for (let n = 6; n >= 0; n--) {
+    const d = daysAgo(n), s = n === 0 ? T.today : secondsOn(d), on = Math.min(12, Math.floor(s / 900));
+    const bars = Array.from({ length: 12 }, (_, i) => `<i class="${i < on ? "on" : ""} ${i === 7 ? "goal" : ""}"></i>`).join("");
+    rows.push(`<div class="day ${n === 0 ? "today" : ""} ${s >= DAILY_GOAL ? "met" : ""}"><span>${d.toLocaleDateString([], { weekday: "short" })}</span><span class="bars">${bars}</span><span class="muted">${hoursMinutes(s)}</span></div>`);
+  }
+  $("week").innerHTML = rows.join("");
+}
+
+function render() {
+  const s = T.status, color = COLORS[s], running = s !== "Off", locked = stopLocked();
+  const alarm = s === "Away" || s === "Distracted";
+  const tag = $("sessionTag");
+  tag.style.color = running ? "var(--accent)" : "var(--muted)";
+  tag.querySelector("b").textContent = running ? "Session on" : "No session";
+  $("since").textContent = T.since ? `since ${timeHM(T.since)}` : "";
+  $("lockIcon").hidden = !locked; $("lockIcon").title = unlockHint();
+  $("statusIcon").textContent = ICONS[s]; $("statusIcon").style.color = color;
+  $("statusWord").textContent = s; $("statusWord").style.color = running ? color : "#fff";
+  $("statusPanel").classList.toggle("alarm", alarm);
+  $("statusPanel").style.borderColor = alarm ? color : "";
+  $("hint").textContent = HINTS[s];
+  const b = $("banner");
+  b.hidden = !T.banner; b.textContent = T.banner ? (alarm ? "\u26D4 " : "") + T.banner : "";
+  b.classList.toggle("alarm", alarm); b.style.background = alarm ? color : "";
+  $("cameraError").hidden = !T.cameraError; $("cameraError").textContent = T.cameraError || "";
+  $("toggle").textContent = running ? "Stop session" : "Start focus session";
+  $("toggle").disabled = locked;
+  $("calibrate").disabled = !running;
+  $("unlockHint").hidden = !locked; $("unlockHint").textContent = unlockHint();
+  $("todayFig").textContent = hoursMinutes(T.today);
+  $("todayBar").style.width = Math.min(100, T.today / DAILY_GOAL * 100) + "%";
+  $("todayCap").textContent = T.today >= DAILY_GOAL ? "2 h daily goal reached" : `of your 2 h daily goal · ${hoursMinutes(DAILY_GOAL - T.today)} left`;
+  const w = weekSeconds();
+  $("weekFig").textContent = hoursMinutes(w);
+  $("weekBar").style.width = Math.min(100, w / (15 * 3600) * 100) + "%";
+  document.querySelectorAll("#lockPanel input, #lockPanel button").forEach(x => x.disabled = locked);
+  $("video").hidden = !running; $("camOff").hidden = running; $("camTip").hidden = !running;
+  renderWeek();
+  $("eventsPanel").hidden = T.events.length === 0;
+  $("events").innerHTML = T.events.map(e =>
+    `<div class="ev"><span class="mono muted">${timeHM(e.time)}</span><span class="tag" style="color:${LEVEL_COLORS[e.level]}"><i></i><b>${e.level}</b></span><span></span></div>`).join("");
+  $("events").querySelectorAll(".ev > span:last-child").forEach((el, i) => el.textContent = T.events[i].text);
+  api.send("state", { status: s, running, stopLocked: locked, today: hoursMinutes(T.today), hint: unlockHint() });
+}
+
+// ---------- Tasks ----------
+const done = () => new Set(store.get("doneTasks", []));
+function renderTasks() {
+  const d = done(), all = PHASES.flatMap(p => p.tasks), count = all.filter(x => d.has(x.id)).length;
+  $("taskCount").textContent = `${count} of ${all.length} roadmap tasks done`;
+  $("taskBar").style.width = (count / all.length * 100) + "%";
+  const now = PHASES.find(p => p.tasks.some(x => !d.has(x.id)));
+  $("nowTag").hidden = !now; if (now) $("nowTag").querySelector("b").textContent = `Now: ${now.title}`;
+  $("phases").innerHTML = "";
+  for (const p of PHASES) {
+    const here = p.tasks.filter(x => d.has(x.id)).length;
+    const panel = document.createElement("div"); panel.className = "panel phase";
+    const h = document.createElement("h2");
+    h.textContent = `${p.title} · ${p.dates}`;
+    const tag = document.createElement("span"); tag.className = "tag";
+    tag.style.color = here === p.tasks.length ? "var(--ok)" : "var(--muted)";
+    tag.innerHTML = `<i></i><b>${here}/${p.tasks.length}</b>`;
+    h.append(tag); panel.append(h);
+    for (const task of p.tasks) {
+      const row = document.createElement("label"); row.className = "task" + (d.has(task.id) ? " done" : "");
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = d.has(task.id);
+      cb.onchange = () => { const s = done(); cb.checked ? s.add(task.id) : s.delete(task.id); store.set("doneTasks", [...s]); renderTasks(); };
+      const span = document.createElement("span"); span.textContent = task.title;
+      row.append(cb, span);
+      if (task.url) { const a = document.createElement("a"); a.textContent = "Open"; a.href = "#"; a.onclick = e => { e.preventDefault(); api.send("open", task.url); }; row.append(a); }
+      panel.append(row);
+    }
+    $("phases").append(panel);
+  }
+}
+
+// ---------- Exercises ----------
+let order, index, score, picked;
+function newQuiz() { order = QUIZ.map((_, i) => i).sort(() => Math.random() - 0.5); index = 0; score = 0; picked = null; renderQuiz(); }
+function renderQuiz() {
+  const box = $("quizBox"), best = store.get("bestQuizScore", 0);
+  box.innerHTML = "";
+  if (index >= order.length) {
+    box.innerHTML = `<h2>Done: ${score} of ${order.length} correct</h2><p class="muted">Best score: ${best}</p>`;
+    const again = document.createElement("button"); again.className = "primary"; again.textContent = "Try again"; again.onclick = newQuiz;
+    const row = document.createElement("div"); row.className = "row"; row.append(again); box.append(row);
+    return;
+  }
+  const q = QUIZ[order[index]];
+  const head = document.createElement("div"); head.className = "muted mono";
+  head.textContent = `Question ${index + 1} of ${order.length} · Score ${score} · Best ${best}`;
+  const bar = document.createElement("div"); bar.className = "bar"; bar.innerHTML = `<i style="width:${index / order.length * 100}%"></i>`;
+  const text = document.createElement("div"); text.className = "question"; text.textContent = q.question;
+  box.append(head, bar, text);
+  q.options.forEach((o, i) => {
+    const b = document.createElement("button"); b.className = "answer";
+    b.innerHTML = "<span></span><span></span>"; b.firstChild.textContent = o;
+    if (picked !== null) {
+      b.disabled = true;
+      if (i === q.answer) { b.classList.add("right"); b.lastChild.textContent = "\u2713"; }
+      else if (i === picked) { b.classList.add("wrong"); b.lastChild.textContent = "\u2717"; }
+    }
+    b.onclick = () => {
+      picked = i;
+      if (i === q.answer) score++;
+      if (score > best) store.set("bestQuizScore", score);
+      renderQuiz();
+    };
+    box.append(b);
+  });
+  if (picked !== null) {
+    const why = document.createElement("p"); why.className = "muted"; why.textContent = q.why;
+    const next = document.createElement("button"); next.className = "primary"; next.textContent = "Next";
+    next.onclick = () => { index++; picked = null; renderQuiz(); };
+    const row = document.createElement("div"); row.className = "row"; row.append(next);
+    box.append(why, row);
+  }
+}
+
+// ---------- Reminders ----------
+// Windows can't schedule notifications for a closed app, so CyberPath checks every 30 s while it runs in the tray.
+function renderReminders() {
+  $("remindTime").value = store.get("remindTime", "19:00");
+  $("dates").innerHTML = "";
+  for (const r of REMINDERS) {
+    const row = document.createElement("div"); row.className = "date" + (r.date < new Date() ? " past" : "");
+    const d = document.createElement("span"); d.className = "mono"; d.textContent = r.date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+    const t = document.createElement("span"); t.textContent = r.text;
+    row.append(d, t); $("dates").append(row);
+  }
+}
+$("remindOn").onclick = () => {
+  const time = $("remindTime").value || "19:00";
+  store.set("remindTime", time); store.set("remindOn", true);
+  api.send("login-item", true);
+  const future = REMINDERS.filter(r => r.date > new Date()).length;
+  $("remindMsg").textContent = `Reminders on: daily at ${time} plus ${future} roadmap dates.`;
+};
+function checkReminders() {
+  if (!store.get("remindOn", false)) return;
+  const now = new Date(), today = dayKey(now);
+  const [h, m] = store.get("remindTime", "19:00").split(":").map(Number);
+  if (store.get("lastDaily", "") !== today && now.getHours() * 60 + now.getMinutes() >= h * 60 + m) {
+    store.set("lastDaily", today);
+    new Notification("Study time", { body: "2 hours today (3 on Saturday). Open CyberPath and start a focus session." });
+  }
+  const fired = new Set(store.get("firedReminders", []));
+  for (const r of REMINDERS) {
+    // Only dates from the last day: a PC that was off for a month does not get a pile of old reminders.
+    if (!fired.has(r.id) && r.date <= now && now - r.date < 86400000) {
+      fired.add(r.id);
+      new Notification("CyberPath roadmap", { body: r.text });
+    }
+  }
+  store.set("firedReminders", [...fired]);
+}
+
+// ---------- Links ----------
+function renderLinks() {
+  for (const g of LINKS) {
+    const panel = document.createElement("div"); panel.className = "panel";
+    const h = document.createElement("h2"); h.textContent = g.title; panel.append(h);
+    for (const x of g.links) {
+      const row = document.createElement("div"); row.className = "link";
+      const a = document.createElement("a"); a.href = "#"; a.textContent = x.name;
+      a.onclick = e => { e.preventDefault(); api.send("open", x.url); };
+      const u = document.createElement("div"); u.textContent = x.url;
+      row.append(a, u); panel.append(row);
+    }
+    $("linkGroups").append(panel);
+  }
+}
+
+renderTasks(); newQuiz(); renderReminders(); renderLinks(); render();
+setInterval(checkReminders, 30000); checkReminders();
+setInterval(() => { if (T.status === "Off") { T.today = secondsOn(new Date()); render(); } }, 60000); // new day rolls over
+if (await api.lockedToday()) start(); // reopened after being killed during a locked session

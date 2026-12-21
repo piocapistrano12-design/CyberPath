@@ -1,0 +1,40 @@
+{
+  "name": "cyberpath",
+  "version": "1.0.0",
+  "description": "Cybersecurity study companion: roadmap, quiz, reminders and a camera focus tracker with a study lock.",
+  "main": "src/main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "build": {
+    "appId": "local.cyberpath.app",
+    "productName": "CyberPath",
+    "asar": false,
+    "files": [
+      "src/**",
+      "models/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "CyberPath-Setup-${version}.exe"
+    }
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.5.0"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}
