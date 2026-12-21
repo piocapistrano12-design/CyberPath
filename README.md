@@ -7,6 +7,28 @@ There are two versions with the same features:
 - **Windows**: an installer `.exe`, built from [`windows/`](windows/).
 - **macOS**: a native SwiftUI app, built from [`Sources/`](Sources/).
 
+## Screenshots
+
+**Focus**: camera status, 2-hour daily goal, 7-day chart and study lock.
+
+![Focus tab](docs/screenshots/focus.png)
+
+**Tasks**: the roadmap from easiest to hardest, with progress per phase.
+
+![Tasks tab](docs/screenshots/tasks.png)
+
+**Exercises**: the 20-question practice quiz.
+
+![Exercises tab](docs/screenshots/quiz.png)
+
+**Reminders**: a daily study reminder and the roadmap dates.
+
+![Reminders tab](docs/screenshots/reminders.png)
+
+**Links**: every course link in one place.
+
+![Links tab](docs/screenshots/links.png)
+
 ## What's inside the app
 
 | Tab | What it does |
@@ -78,6 +100,7 @@ This builds `build/CyberPath.app`. Copy it to `/Applications`.
 ```
 CyberPath/
 ├── README.md                  this file
+├── docs/screenshots/          the screenshots in this README
 ├── .github/workflows/
 │   └── windows.yml            builds the Windows .exe and attaches it to the release
 ├── windows/                   Windows app (Electron)
