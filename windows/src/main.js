@@ -43,6 +43,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false }, // keep tracking while hidden
   });
   win.loadFile(path.join(__dirname, "index.html"));
+  win.webContents.on("render-process-gone", () => { if (!quitting && !systemQuit) win.reload(); }); // a locked session resumes by itself
   win.on("close", e => {
     if (systemQuit) return;
     if (state.stopLocked) { e.preventDefault(); shell.beep(); win.webContents.send("blocked", state.hint); return; }
@@ -72,35 +73,57 @@ function updateTray() {
 }
 
 // Study lock: lock.ps1 reports the front app and browser address; the rules decide; lock.ps1 acts.
-let helper = null, allowedApps = new Set(), allowedSites = new Set(), lastNote = {};
+let helper = null, lockWanted = false, helperFails = 0, quietChecks = 0;
+let allowedApps = new Set(), allowedSites = new Set(), lastNote = {};
 function note(text) {
   if (Date.now() - (lastNote[text] || 0) < 3000) return;
   lastNote[text] = Date.now();
   win.webContents.send("lock-event", text);
 }
-function startLock() {
-  if (!isWin || helper) return;
-  const script = path.join(__dirname, "lock.ps1");
-  helper = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { windowsHide: true });
+function onHelperLine(line) {
+  let w; try { w = JSON.parse(line); } catch { return; }
+  helperFails = 0; quietChecks = 0;
+  if (Rules.blocks(w.name, allowedApps)) {
+    helper.stdin.write(`MIN ${w.hwnd}\n`);
+    note(`${w.name} is blocked during your study session.`);
+  } else if (Rules.browsers.has(w.name.toLowerCase()) && !Rules.allows(w.url, allowedSites)) {
+    helper.stdin.write(`CLOSETAB ${w.hwnd} ${w.url.replace(/[\r\n]/g, "")}\n`); // lock.ps1 closes the tab only if it still shows this address
+    note(`Closed ${Rules.clean(w.url)}. Only study sites can be open during a session.`);
+  }
+}
+function runHelper() {
+  if (!isWin || !lockWanted || helper) return;
+  const h = helper = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(__dirname, "lock.ps1")], { windowsHide: true });
+  quietChecks = 0;
   let buf = "";
-  helper.stdout.on("data", d => {
+  h.stdout.setEncoding("utf8");
+  h.stdout.on("data", d => {
     buf += d;
     let i;
     while ((i = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-      let w; try { w = JSON.parse(line); } catch { continue; }
-      if (Rules.blocks(w.name, allowedApps)) {
-        helper.stdin.write(`MIN ${w.hwnd}\n`);
-        note(`${w.name} is blocked during your study session.`);
-      } else if (Rules.browsers.has(w.name.toLowerCase()) && !Rules.allows(w.url, allowedSites)) {
-        helper.stdin.write(`CLOSETAB ${w.hwnd}\n`);
-        note(`Closed ${Rules.clean(w.url)}. Only study sites can be open during a session.`);
-      }
+      if (helper === h) onHelperLine(line);
     }
   });
-  helper.on("exit", () => { helper = null; });
+  h.stdin.on("error", () => {}); // the helper died between two commands; "exit" handles it
+  const ended = () => {
+    if (helper !== h) return; // stopped on purpose, or already replaced
+    helper = null; helperFails++;
+    if (helperFails === 1) win.webContents.send("lock-problem", "The study lock stopped and is restarting.");
+    if (helperFails === 3) win.webContents.send("lock-problem", "The study lock can't start on this PC, so other apps and sites are not blocked. CyberPath keeps trying.");
+    setTimeout(runHelper, helperFails < 3 ? 2000 : 30000);
+  };
+  h.on("error", ended);
+  h.on("exit", ended);
 }
-function stopLock() { if (helper) { helper.stdin.end(); helper.kill(); helper = null; } }
+function startLock() { lockWanted = true; helperFails = 0; runHelper(); }
+function stopLock() {
+  lockWanted = false;
+  const h = helper; helper = null;
+  if (h) { h.stdin.end(); h.kill(); }
+}
+// The helper reports every 0.8 s. After 30 s of silence it hangs: end it, and "exit" starts a new one.
+setInterval(() => { if (helper && ++quietChecks > 6) helper.kill(); }, 5000);
 
 ipcMain.on("state", (_e, s) => {
   const changed = JSON.stringify(s) !== JSON.stringify(state); // rebuilding the tray menu 4 times a second would make it flicker
@@ -122,11 +145,13 @@ app.on("before-quit", e => {
   if (state.stopLocked && !systemQuit) { e.preventDefault(); show(); win.webContents.send("blocked", state.hint); return; }
   quitting = true;
   stopLock();
+  disarmRelaunch(); // quitting is allowed here, so nothing may reopen CyberPath
 });
 
 app.whenReady().then(() => {
   // Only the camera may be requested; frames stay in this app and are never saved or sent.
-  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === "media"));
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, d) =>
+    cb(perm === "media" && d.mediaTypes?.length > 0 && d.mediaTypes.every(t => t === "video")));
   createWindow();
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "icon.png")).resize({ width: 16, height: 16 }));
   tray.on("click", show);

@@ -1,0 +1,54 @@
+# Tests every push: the logic, the real Windows app with a fake camera, the study lock against real browsers, and the Mac build.
+name: Test
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [app, lock]
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: mkdir -p ../shots
+        shell: bash
+      - run: npm run test:${{ matrix.test }}
+        env:
+          SHOTS: ${{ github.workspace }}\shots
+      - name: The lock helper ends with the app
+        shell: powershell
+        run: |
+          Start-Sleep 5
+          $left = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*-File*lock.ps1*' }
+          if ($left) { $left | Format-List ProcessId, CommandLine; exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.test }}
+          path: shots
+          if-no-files-found: ignore
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh

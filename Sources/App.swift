@@ -7,7 +7,7 @@ struct CyberPathApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     init() {
-        if CommandLine.arguments.contains("--selftest") { FocusState.selfTest(); StudyRules.selfTest(); Klaxon.selfTest(); exit(0) }
+        if CommandLine.arguments.contains("--selftest") { FocusState.selfTest(); lockSelfTest(); StudyRules.selfTest(); Klaxon.selfTest(); exit(0) }
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
     }
 
@@ -29,7 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let systemQuit = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: kAEQuitReason) != nil
         if systemQuit { FocusTracker.disarmRelaunch() } // never reopen during logout or shutdown
-        guard let t = tracker, t.stopLocked, !systemQuit else { return .terminateNow }
+        guard let t = tracker, t.stopLocked, !systemQuit else {
+            FocusTracker.disarmRelaunch() // quitting is allowed here, so nothing may reopen CyberPath
+            return .terminateNow
+        }
         t.banner = t.unlockHint
         NSSound.beep()
         return .terminateCancel
@@ -63,16 +66,29 @@ enum Reminders {
         ("2027-07-05 19:00", "Phase 4 starts: TryHackMe SOC Level 1."),
         ("2027-09-06 19:00", "Phase 5 starts: CompTIA Security+ SY0-801."),
     ].map { iso, text in
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
-        return FixedReminder(id: iso, date: f.date(from: iso)!, text: text)
+        FixedReminder(id: iso, date: fixedFormat("yyyy-MM-dd HH:mm").date(from: iso)!, text: text)
     }
 
+    static func summary(hour: Int, minute: Int) -> String {
+        String(format: "Reminders on: daily at %02d:%02d plus %d roadmap dates.", hour, minute, fixed.filter { $0.date > Date() }.count)
+    }
+
+    /// The scheduled daily time, or nil when reminders are off.
+    static func current(completion: @escaping ((hour: Int, minute: Int)?) -> Void) {
+        UNUserNotificationCenter.current().getPendingNotificationRequests { all in
+            let c = (all.first { $0.identifier == "daily" }?.trigger as? UNCalendarNotificationTrigger)?.dateComponents
+            DispatchQueue.main.async { completion(c.map { ($0.hour ?? 0, $0.minute ?? 0) }) }
+        }
+    }
+
+    static func turnOff() { UNUserNotificationCenter.current().removeAllPendingNotificationRequests() }
+
     /// Replaces all scheduled reminders: one daily study reminder plus the future roadmap dates.
-    static func schedule(hour: Int, minute: Int, completion: @escaping (String) -> Void) {
+    static func schedule(hour: Int, minute: Int, completion: @escaping (Bool, String) -> Void) {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else {
-                DispatchQueue.main.async { completion("Notifications are off. Turn them on in System Settings > Notifications > CyberPath.") }
+                DispatchQueue.main.async { completion(false, "Notifications are off. Turn them on in System Settings > Notifications > CyberPath.") }
                 return
             }
             center.removeAllPendingNotificationRequests()
@@ -92,7 +108,7 @@ enum Reminders {
                                                  trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
             }
             DispatchQueue.main.async {
-                completion(String(format: "Reminders on: daily at %02d:%02d plus %d roadmap dates.", hour, minute, fixed.filter { $0.date > Date() }.count))
+                completion(true, summary(hour: hour, minute: minute))
             }
         }
     }

@@ -10,10 +10,10 @@ enum StudyRules {
     ]
     /// Browsers for lessons, terminals and lab tools.
     static let defaultApps = "com.google.chrome,com.googlecode.iterm2,org.virtualbox.app.virtualbox,org.wireshark.wireshark,com.utmapp.utm"
-    /// Every course site in the roadmap and links, plus Google for search and sign-in.
+    /// Every course site in the roadmap and links, plus Google for search and sign-in, and all of Qualys.
     static var defaultSites: String {
         let urls = Links.groups.flatMap(\.links).map(\.url) + Roadmap.phases.flatMap(\.tasks).compactMap(\.url)
-        return Set(urls.compactMap { URL(string: $0)?.host }.map(clean) + ["google.com"]).sorted().joined(separator: ", ")
+        return Set(urls.compactMap { URL(string: $0)?.host }.map(clean) + ["google.com", "qualys.com"]).sorted().joined(separator: ", ")
     }
 
     /// "https://www.YouTube.com/x" -> "youtube.com", so pasted links work as site names.
@@ -21,6 +21,7 @@ enum StudyRules {
         var s = s.lowercased().trimmingCharacters(in: .whitespaces)
         if let r = s.range(of: "://") { s.removeSubrange(s.startIndex..<r.upperBound) }
         if let slash = s.firstIndex(of: "/") { s.removeSubrange(slash...) }
+        if let port = s.range(of: ":\\d+$", options: .regularExpression) { s.removeSubrange(port) }
         return s.hasPrefix("www.") ? String(s.dropFirst(4)) : s
     }
 
@@ -57,6 +58,7 @@ enum StudyRules {
         precondition(blocks(app: "com.hnc.Discord", allowed: apps) && blocks(app: "com.apple.Music", allowed: apps))
         precondition(!blocks(app: "com.apple.Music", allowed: list("com.apple.Music")), "user can allow Music")
         precondition(!blocks(app: ownID, allowed: []))
+        precondition(allows(url: "http://lab.example:8080/x", sites: list("lab.example:8080")), "a port in the list is ignored")
         precondition(list(defaultSites).isSuperset(of: ["coursera.org", "tryhackme.com", "youtube.com", "google.com"]))
         print("StudyRules self-test passed")
     }
@@ -114,26 +116,25 @@ final class StudyLock {
         if alert { notify("\(app.localizedName ?? id) is blocked during your study session.") }
     }
 
-    private static let tabScripts: [String: (url: String, close: String)] = {
-        let chromium = (url: "URL of active tab of front window", close: "close active tab of front window")
-        return [
-            "com.google.chrome": chromium, "com.brave.browser": chromium, "com.microsoft.edgemac": chromium,
-            "com.apple.safari": (url: "URL of current tab of front window", close: "close current tab of front window"),
-        ]
-    }()
+    private static let tabNames = [
+        "com.google.chrome": "active tab of front window", "com.brave.browser": "active tab of front window",
+        "com.microsoft.edgemac": "active tab of front window", "com.apple.safari": "current tab of front window",
+    ]
 
     private func checkTab() {
         guard Self.enabled, !checking, let front = NSWorkspace.shared.frontmostApplication,
-              let id = front.bundleIdentifier, let script = Self.tabScripts[id.lowercased()] else { return }
+              let id = front.bundleIdentifier, let tab = Self.tabNames[id.lowercased()] else { return }
         checking = true
         let sites = self.sites, name = front.localizedName ?? id
         queue.async {
             let tell = "tell application id \"\(id)\" to "
-            let got = Self.osascript(tell + script.url)
+            let got = Self.osascript(tell + "get URL of \(tab)")
             var closed: String?
             if let url = got.out, !StudyRules.allows(url: url, sites: sites) {
-                _ = Self.osascript(tell + script.close)
-                closed = URL(string: url)?.host ?? url
+                // Close it only if it still shows the same address: the user may have switched tabs since.
+                let quoted = url.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                let done = Self.osascript("tell application id \"\(id)\"\nif URL of \(tab) is \"\(quoted)\" then\nclose \(tab)\nreturn \"closed\"\nend if\nend tell")
+                if done.out == "closed" { closed = URL(string: url)?.host ?? url }
             }
             DispatchQueue.main.async {
                 self.checking = false

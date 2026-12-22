@@ -37,7 +37,7 @@ enum URLs {
     static let google = "https://www.coursera.org/professional-certificates/google-cybersecurity"
     static let thmPricing = "https://tryhackme.com/pricing"
     static let thm = "https://tryhackme.com/"
-    static let isc2 = "https://www.isc2.org/insights/2026/04/one-million-certified-cyber-conclusion"
+    static let isc2 = "https://www.isc2.org/Landing/1MCC"
     static let ciscoIntro = "https://www.netacad.com/courses/introduction-to-cybersecurity"
     static let ciscoJunior = "https://www.credly.com/org/cisco/badge/junior-cybersecurity-analyst-career-path"
     static let ibm = "https://skillsbuild.org/"
@@ -45,11 +45,11 @@ enum URLs {
     static let centri = "https://www.centri.org/courses/blue-team-junior-analyst-pathway-bundle"
     static let attackiq = "https://www.academy.attackiq.com/"
     static let opswat = "https://www.opswatacademy.com/courses/introduction-to-cip"
-    static let qualys = "https://www.qualys.com/training/"
+    static let qualys = "https://academy.qualys.com/learn"
     static let grc = "https://grcmastery.teachable.com/courses/2151860"
     static let secplus = "https://www.comptia.org/en/certifications/security/v8/"
     static let secplusCost = "https://app.stationx.net/articles/comptia-security-plus-exam-cost"
-    static let messer = "https://www.professormesser.com/security-plus/sy0-701/sy0-701-video/sy0-701-comptia-security-plus-course/"
+    static let messer = "https://www.professormesser.com/sy0-801-certification-course/sy0-801-security-plus-course/"
     static let unixguy = "https://www.youtube.com/channel/UCthRsjtSd2ZTrfgjgnBXMPw/videos"
     static let roadmapDoc = "https://claude.ai/artifact/6Aqrzg4aHK4Nm85Rg2XRVx"
 }
@@ -58,7 +58,7 @@ enum Roadmap {
     static let phases: [Phase] = [
         Phase(id: "setup", title: "Set up", dates: "Before 31 Dec 2026", tasks: [
             RoadmapTask(id: "setup.aid", title: "Apply for Coursera financial aid (Google Cybersecurity Certificate)", url: URLs.google),
-            RoadmapTask(id: "setup.thm", title: "Make a free TryHackMe account (30% off Premium annual until 31 Dec)", url: URLs.thmPricing),
+            RoadmapTask(id: "setup.thm", title: "Make a free TryHackMe account (30% off Premium annual until 31 Dec 2026)", url: URLs.thmPricing),
             RoadmapTask(id: "setup.isc2", title: "Only if you hold an ISC2 CC exam code: sit the exam by 31 Dec 2026", url: URLs.isc2),
             RoadmapTask(id: "setup.linkedin", title: "Set up LinkedIn: headline \"Aspiring SOC and GRC analyst\""),
         ]),
@@ -94,7 +94,7 @@ enum Roadmap {
             RoadmapTask(id: "p3.writeups", title: "Write up 3 investigations as incident reports on GitHub"),
         ]),
         Phase(id: "p5", title: "Phase 5: CompTIA Security+ (SY0-801)", dates: "Sep–Oct 2027", tasks: [
-            RoadmapTask(id: "p5.messer", title: "Professor Messer free videos (make sure they say SY0-801)", url: URLs.messer),
+            RoadmapTask(id: "p5.messer", title: "Professor Messer free SY0-801 videos (check the course is complete)", url: URLs.messer),
             RoadmapTask(id: "p5.practice", title: "Practice tests until well above the 750 pass mark"),
             RoadmapTask(id: "p5.voucher", title: "Buy the voucher: Google discount or StationX ($373.15)", url: URLs.secplusCost),
             RoadmapTask(id: "p5.exam", title: "Book and pass the exam", url: URLs.secplus),

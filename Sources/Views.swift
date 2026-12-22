@@ -179,6 +179,7 @@ struct FocusView: View {
     private var color: Color { Theme.color(tracker.status) }
 
     private var hint: String {
+        if tracker.cameraLost { return "Focus time is paused." }
         switch tracker.status {
         case .off: return "Start a session before you play a lesson video."
         case .present: return "You are at the screen. Focus time is counting."
@@ -221,7 +222,7 @@ struct FocusView: View {
                             tracker.running ? tracker.stop() : tracker.start()
                         }
                         .buttonStyle(PrimaryButton())
-                        .disabled(tracker.stopLocked)
+                        .disabled(tracker.stopLocked || tracker.starting)
                         .keyboardShortcut(.defaultAction)
                         Button("Calibrate") { tracker.calibrate() }
                             .disabled(!tracker.running)
@@ -241,6 +242,7 @@ struct FocusView: View {
                 }
                 Panel {
                     Toggle("Study lock: block other apps and sites during a session", isOn: $lockOn)
+                        .onChange(of: lockOn) { tracker.applyLock() }
                     HStack {
                         Button("Allowed apps and sites…") { editingAllowed = true }
                         Button("Test alarm") { Klaxon.play() }
@@ -501,6 +503,7 @@ struct RemindersView: View {
     @AppStorage("remindHour") private var hour = 19
     @AppStorage("remindMinute") private var minute = 0
     @State private var message = ""
+    @State private var on = false
 
     var body: some View {
         Form {
@@ -512,7 +515,10 @@ struct RemindersView: View {
                         hour = c.hour ?? 19
                         minute = c.minute ?? 0
                     }), displayedComponents: .hourAndMinute)
-                Button("Turn on reminders") { Reminders.schedule(hour: hour, minute: minute) { message = $0 } }
+                HStack {
+                    Button("Turn on reminders") { Reminders.schedule(hour: hour, minute: minute) { on = $0; message = $1 } }
+                    if on { Button("Turn off reminders") { Reminders.turnOff(); on = false; message = "Reminders are off." } }
+                }
                 if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
             }
             Section("Roadmap dates") {
@@ -528,6 +534,12 @@ struct RemindersView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .onAppear {
+            Reminders.current { time in
+                on = time != nil
+                message = time.map { Reminders.summary(hour: $0.hour, minute: $0.minute) } ?? "Reminders are off."
+            }
+        }
     }
 }
 

@@ -32,6 +32,8 @@ struct FocusState {
 
     private(set) var status: Presence = .present
     private(set) var focusedSeconds: TimeInterval = 0
+    private var pending: TimeInterval = 0  // unconfirmed focus time while the user is not looking
+    private var turned = false             // a turned face was seen since the last look at the screen
     private var noFaceSince: Date?
     private var lookAwaySince: Date?
     private var lastAlert: Date?
@@ -40,22 +42,28 @@ struct FocusState {
     /// Feeds one camera sample. Returns an alert message when the user should be warned.
     mutating func update(_ sample: Sample, at now: Date) -> String? {
         // Gaps over 2 s (Mac asleep, camera stall) are not counted as focus time.
-        if let last = lastTick, status == .present { focusedSeconds += min(now.timeIntervalSince(last), 2) }
+        if let last = lastTick, status == .present { pending += min(now.timeIntervalSince(last), 2) }
         lastTick = now
 
-        switch sample {
-        case .noFace:
-            if noFaceSince == nil { noFaceSince = now }
-            lookAwaySince = nil
-        case let .face(yaw, pitch):
-            noFaceSince = nil
-            let lookingAtScreen = abs(yaw - baselineYaw) <= maxYaw && abs(pitch - baselinePitch) <= maxPitch
-            if lookingAtScreen { lookAwaySince = nil } else if lookAwaySince == nil { lookAwaySince = now }
+        var looking = false, faceSeen = false
+        if case let .face(yaw, pitch) = sample {
+            faceSeen = true
+            looking = abs(yaw - baselineYaw) <= maxYaw && abs(pitch - baselinePitch) <= maxPitch
+        }
+        if looking {
+            noFaceSince = nil; lookAwaySince = nil; turned = false
+        } else {
+            if faceSeen, status == .away { lookAwaySince = nil } // just came back: allow the full 8 s to settle
+            // A bowed head often flickers between "turned" and "no face", so both keep the look-away clock running.
+            if lookAwaySince == nil { lookAwaySince = now }
+            if faceSeen { noFaceSince = nil; turned = true } else if noFaceSince == nil { noFaceSince = now }
         }
 
         var next = Presence.present
         if let s = noFaceSince, now.timeIntervalSince(s) >= awayAfter { next = .away }
-        else if let s = lookAwaySince, now.timeIntervalSince(s) >= distractedAfter { next = .distracted }
+        else if turned, let s = lookAwaySince, now.timeIntervalSince(s) >= distractedAfter { next = .distracted }
+        // A short glance away counts once the user looks back. Time that ends in Away or Distracted never counts.
+        if looking { focusedSeconds += pending; pending = 0 } else if next != .present { pending = 0 }
 
         defer { status = next }
         guard next != .present else { lastAlert = nil; return nil }
@@ -93,18 +101,75 @@ struct FocusState {
         _ = c.update(.face(yaw: 0.6, pitch: 0), at: t0)
         _ = c.update(.face(yaw: 0.6, pitch: 0), at: t0 + 20)
         precondition(c.status == .present, "calibrated pose counts as Focused")
+
+        // Time away never counts, a short glance does, and a flickering bowed head is still a look away.
+        let straight = Sample.face(yaw: 0, pitch: 0), down = Sample.face(yaw: 0, pitch: 0.8)
+        func feed(_ samples: [Sample]) -> FocusState {
+            var f = FocusState()
+            for (i, x) in samples.enumerated() { _ = f.update(x, at: t0 + TimeInterval(i)) }
+            return f
+        }
+        func fill(_ n: Int, _ x: Sample) -> [Sample] { Array(repeating: x, count: n) }
+        precondition(feed(fill(11, straight) + fill(30, .noFace) + [straight]).focusedSeconds == 10, "an absence adds nothing")
+        precondition(feed(fill(11, straight) + fill(30, down) + [straight]).focusedSeconds == 10, "looking at a phone adds nothing")
+        precondition(feed(fill(11, straight) + fill(4, down) + [straight]).focusedSeconds == 15, "a 4 s glance counts")
+        precondition(feed([straight] + (0..<12).map { $0 % 2 == 0 ? down : .noFace }).status == .distracted, "face flickering in and out while looking down")
+        precondition(feed([straight] + fill(20, .noFace) + fill(5, down)).status == .present, "8 s to settle after coming back")
         print("FocusState self-test passed")
     }
+}
+
+/// Notices when the camera stops delivering frames (unplugged, taken by another app, frozen).
+struct CameraWatch {
+    static let lostAfter: TimeInterval = 5    // seconds without a frame before the session says the camera failed
+    static let unlockAfter: TimeInterval = 60 // then Stop unlocks, because 2 h can't be reached without a camera
+    private var lastFrame: Date, lastCheck: Date
+    init(_ now: Date) { lastFrame = now; lastCheck = now }
+    mutating func frame(_ now: Date) { lastFrame = now }
+    /// Seconds without a new frame. Time the Mac slept is left out.
+    mutating func silent(_ now: Date) -> TimeInterval {
+        let gap = now.timeIntervalSince(lastCheck)
+        if gap > 5 { lastFrame = min(now, lastFrame + gap) }
+        lastCheck = now
+        return now.timeIntervalSince(lastFrame)
+    }
+}
+
+/// The lock belongs to the day it started, so it ends at midnight even though a new day's total starts at 0.
+func lockHolds(running: Bool, lockOn: Bool, lockDay: String?, day: String, seconds: TimeInterval, cameraSilent: TimeInterval) -> Bool {
+    running && lockOn && lockDay == day && seconds < dailyGoal && cameraSilent < CameraWatch.unlockAfter
+}
+
+func lockSelfTest() {
+    let t0 = Date(timeIntervalSince1970: 0)
+    var w = CameraWatch(t0)
+    for i in 1...70 { _ = w.silent(t0 + Double(i)) }
+    precondition(w.silent(t0 + 70) == 70, "70 s without a frame")
+    w.frame(t0 + 70)
+    precondition(w.silent(t0 + 71) == 1, "camera back")
+    precondition(w.silent(t0 + 4000) == 1, "sleep is not a camera failure")
+    func holds(running: Bool = true, on: Bool = true, day: String = "a", seconds: Double = 10, silent: Double = 0) -> Bool {
+        lockHolds(running: running, lockOn: on, lockDay: "a", day: day, seconds: seconds, cameraSilent: silent)
+    }
+    precondition(holds() && holds(silent: 59))
+    precondition(!holds(day: "b", seconds: 0), "ends at midnight")
+    precondition(!holds(seconds: dailyGoal), "ends at 2 h")
+    precondition(!holds(silent: 60), "a dead camera unlocks Stop after 60 s")
+    precondition(!holds(running: false) && !holds(on: false))
+    print("Lock self-test passed")
+}
+
+/// Fixed formats need a fixed locale: the 12-hour clock setting can otherwise change or break them.
+func fixedFormat(_ format: String) -> DateFormatter {
+    let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = format
+    return f
 }
 
 /// Seconds of focus per day, stored on this Mac only.
 let dailyGoal: TimeInterval = 2 * 3600
 
 enum Stats {
-    private static func key(_ d: Date) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        return "focus-" + f.string(from: d)
-    }
+    private static func key(_ d: Date) -> String { "focus-" + fixedFormat("yyyy-MM-dd").string(from: d) }
     static func add(_ seconds: TimeInterval, on day: Date = Date()) {
         let k = key(day)
         UserDefaults.standard.set(UserDefaults.standard.double(forKey: k) + seconds, forKey: k)
@@ -187,6 +252,13 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published var cameraError: String?
     @Published private(set) var events: [FocusEvent] = []
     @Published private(set) var since: Date?
+    @Published private(set) var starting = false
+    @Published private(set) var cameraLost = false
+    @Published private var cameraSilent: TimeInterval = 0
+    private var watch = CameraWatch(Date())
+    private var lastRetry = Date.distantPast
+    private var timer: Timer?
+    private var lockDay: String?
 
     func log(_ level: FocusEvent.Level, _ text: String) {
         events.insert(FocusEvent(level: level, text: text), at: 0)
@@ -208,12 +280,13 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     // force quit, and the session resumes. The file holds today's date so the lock ends at midnight.
     static let lockFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/CyberPath/session-lock")
-    private static var today: String { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date()) }
+    private static var today: String { fixedFormat("yyyy-MM-dd").string(from: Date()) }
     static var lockedToday: Bool { (try? String(contentsOf: lockFile, encoding: .utf8)) == today }
     private var watcherStarted = false
 
     override init() {
         super.init()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.everySecond() }
         if Self.lockedToday { DispatchQueue.main.async { self.start() } } // reopened after a force quit
     }
 
@@ -226,24 +299,65 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", """
             while kill -0 "$1" 2>/dev/null; do sleep 2; done
-            [ "$(cat "$2" 2>/dev/null)" = "$(date +%Y-%m-%d)" ] && open -b local.cyberpath.app
-            """, "sh", String(ProcessInfo.processInfo.processIdentifier), Self.lockFile.path]
+            [ "$(cat "$2" 2>/dev/null)" = "$(date +%Y-%m-%d)" ] && open "$3"
+            """, "sh", String(ProcessInfo.processInfo.processIdentifier), Self.lockFile.path, Bundle.main.bundlePath] // this copy, not another build
         try? p.run()
     }
 
     static func disarmRelaunch() { try? FileManager.default.removeItem(at: lockFile) }
     /// With the study lock on, a session cannot be stopped or the app quit before today's 2 h.
-    var stopLocked: Bool { running && StudyLock.enabled && todaySeconds < dailyGoal }
+    var stopLocked: Bool {
+        lockHolds(running: running, lockOn: StudyLock.enabled, lockDay: lockDay, day: Self.today, seconds: todaySeconds, cameraSilent: cameraSilent)
+    }
     var unlockHint: String { "Stop unlocks after 2 h of focus today (\(hoursMinutes(dailyGoal - todaySeconds)) left)." }
 
+    private func refreshTotals() {
+        let today = Stats.seconds(on: Date()), week = Stats.lastSevenDays()
+        if today != todaySeconds { todaySeconds = today } // publish only real changes, so the views stay still
+        if week != weekSeconds { weekSeconds = week }
+    }
+
+    private func everySecond() {
+        guard running else { refreshTotals(); return } // a new day starts at 0 even if the app stayed open
+        let now = Date(), silent = watch.silent(now)
+        cameraSilent = silent
+        guard silent >= CameraWatch.lostAfter else { return }
+        if !cameraLost {
+            cameraLost = true
+            status = .away
+            lastRetry = now
+            banner = nil
+            cameraError = "The camera stopped working. Focus time is paused while CyberPath tries to reconnect. If it stays off for 1 minute, Stop unlocks."
+            log(.high, "Camera stopped")
+            Alerts.fire("The camera stopped working. Focus time is paused.")
+        } else if now.timeIntervalSince(lastRetry) >= 5 {
+            lastRetry = now
+            queue.async { self.reopenCamera() }
+        }
+    }
+
+    /// Matches the lock to its checkbox, when a session starts or the box is changed during one.
+    func applyLock() {
+        guard running else { return }
+        lock.stop()
+        guard StudyLock.enabled else { Self.disarmRelaunch(); return }
+        lockDay = Self.today
+        lock.start()
+        if todaySeconds < dailyGoal { armRelaunch() }
+    }
+
     func start() {
+        guard !starting, !running else { return } // the menu and the button can both ask while the camera is still opening
+        starting = true
+        cameraError = nil
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } // focus alerts need it
         AVCaptureDevice.requestAccess(for: .video) { granted in
             DispatchQueue.main.async {
                 guard granted else {
+                    self.starting = false
                     self.cameraError = "Camera access is off. Turn it on in System Settings > Privacy & Security > Camera > CyberPath."
                     return
                 }
-                self.activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Focus tracking")
                 self.queue.async { self.startSession() }
             }
         }
@@ -257,6 +371,8 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 self.banner = nil
                 self.lock.stop()
                 self.since = nil
+                self.cameraError = nil
+                self.cameraLost = false
                 Self.disarmRelaunch()
                 if let a = self.activity { ProcessInfo.processInfo.endActivity(a); self.activity = nil }
             }
@@ -273,21 +389,37 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         }
     }
 
+    /// Runs on `queue`. Returns false when there is no usable camera.
+    private func configure() -> Bool {
+        if configured { return true }
+        guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device) else { return false }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.inputs.forEach(session.removeInput)
+        session.outputs.forEach(session.removeOutput)
+        session.sessionPreset = .medium
+        let output = AVCaptureVideoDataOutput()
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(self, queue: queue)
+        guard session.canAddInput(input) else { return false }
+        session.addInput(input)
+        guard session.canAddOutput(output) else { return false }
+        session.addOutput(output)
+        configured = true
+        return true
+    }
+
+    private func reopenCamera() {
+        guard DispatchQueue.main.sync(execute: { running && cameraLost }) else { return } // stopped or recovered meanwhile
+        session.stopRunning()
+        configured = false
+        if configure() { session.startRunning() }
+    }
+
     private func startSession() {
-        if !configured {
-            guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device) else {
-                DispatchQueue.main.async { self.cameraError = "No camera found." }
-                return
-            }
-            session.beginConfiguration()
-            session.sessionPreset = .medium
-            if session.canAddInput(input) { session.addInput(input) }
-            let output = AVCaptureVideoDataOutput()
-            output.alwaysDiscardsLateVideoFrames = true
-            output.setSampleBufferDelegate(self, queue: queue)
-            if session.canAddOutput(output) { session.addOutput(output) }
-            session.commitConfiguration()
-            configured = true
+        guard configure() else {
+            DispatchQueue.main.async { self.cameraError = "No camera found."; self.starting = false }
+            return
         }
         var fresh = FocusState()
         if let b = UserDefaults.standard.array(forKey: "baseline") as? [Double], b.count == 2 {
@@ -295,8 +427,18 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         }
         state = fresh
         session.startRunning()
-        DispatchQueue.main.async { self.cameraError = nil; self.status = .present; self.since = Date(); self.log(.info, "Session started"); self.lock.start()
-            if StudyLock.enabled, self.todaySeconds < dailyGoal { self.armRelaunch() } }
+        DispatchQueue.main.async {
+            self.activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Focus tracking")
+            self.refreshTotals()
+            self.watch = CameraWatch(Date())
+            self.cameraSilent = 0
+            self.cameraLost = false
+            self.starting = false
+            self.status = .present
+            self.since = Date()
+            self.log(.info, "Session started")
+            self.applyLock()
+        }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -324,18 +466,24 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
 
         DispatchQueue.main.async {
             guard self.status != .off else { return } // stopped while this frame was in flight
+            self.watch.frame(now)
+            if self.cameraLost {
+                self.cameraLost = false
+                self.cameraSilent = 0
+                self.cameraError = nil
+                self.log(.info, "Camera is back")
+            }
             if newStatus != self.status {
                 self.log(newStatus == .away ? .high : newStatus == .distracted ? .medium : .info, newStatus.rawValue)
             }
             self.status = newStatus
             let wasUnderGoal = self.todaySeconds < dailyGoal
-            self.todaySeconds = Stats.seconds(on: Date())
+            self.refreshTotals()
             if wasUnderGoal, self.todaySeconds >= dailyGoal { // fires once, the moment today's 2 h is reached
                 self.banner = "Goal reached: 2 h of focus today."
                 Self.disarmRelaunch()
                 Alerts.fire("Goal reached: 2 h of focus today.", harsh: false)
             }
-            self.weekSeconds = Stats.lastSevenDays()
             if let alert { self.banner = alert; Alerts.fire(alert) }
             else if newStatus == .present, self.banner?.hasPrefix("You") == true { self.banner = nil }
         }

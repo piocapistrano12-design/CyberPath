@@ -4,7 +4,7 @@
 
 ## Platform
 
-ios
+macOS (native SwiftUI) and Windows (Electron). There is no iOS or Android version.
 
 ## Users
 
@@ -12,7 +12,7 @@ One self-taught learner in the Philippines working toward an entry-level cyberse
 
 ## Product Purpose
 
-CyberPath keeps a 12-month study roadmap on track. During a focus session it uses the Mac's camera to show whether the learner is focused, distracted or away, and alerts when they leave or look away. It also holds the roadmap checklist, a 20-question practice quiz, study reminders and the course links. Success is steady weekly study time toward the 15-hour goal and roadmap tasks ticked off.
+CyberPath keeps a 12-month study roadmap on track. During a focus session it uses the computer's camera to show whether the learner is focused, distracted or away, and alerts when they leave or look away. A study lock keeps the session going until 2 hours of focus are done that day, and blocks other apps and sites. It also holds the roadmap checklist, a 20-question practice quiz, study reminders and the course links. Success is steady weekly study time toward the 15-hour goal and roadmap tasks ticked off.
 
 ## Positioning
 
@@ -22,13 +22,17 @@ A personal study companion tied to one specific roadmap (Google Cybersecurity Ce
 
 - Used beside video lessons (Coursera, TryHackMe, Professor Messer) that play in another app.
 - Study sessions of 2 to 3 hours, evenings, low ambient light.
-- Camera frames are checked on the Mac only, never saved or sent.
+- Camera frames are checked on the computer only, never saved or sent.
 
 ## Capabilities and Constraints
 
-- Native macOS app in SwiftUI, compiled with `swiftc` from the Command Line Tools (no Xcode). Apple Silicon, macOS 14 or later. Recorded as `ios` above because this field has no macOS value; follow Apple platform conventions for the Mac.
-- Must stay: the five tabs (Focus, Tasks, Exercises, Reminders, Links), the menu bar status, and all wording word for word (tasks, quiz, labels, messages).
-- Data lives in UserDefaults: ticked tasks, focus seconds per day, best quiz score, reminder time, camera calibration.
+- Mac: native SwiftUI app, compiled with `swiftc` from the Command Line Tools (no Xcode). Apple Silicon, macOS 14 or later. Follow Apple platform conventions.
+- Windows: Electron app for Windows 10 and 11, with a PowerShell helper for the study lock and MediaPipe for head pose. Same tabs, wording and rules as the Mac app.
+- The roadmap, links, quiz and dates exist twice: `Sources/Data.swift` and `Sources/App.swift` for the Mac, `windows/src/data.js` for Windows. `npm test` in `windows/` fails when they differ. The focus and lock rules also exist twice (`Sources/FocusTracker.swift`, `Sources/StudyLock.swift` and `windows/src/logic.js`), each with its own self-test: change both.
+- Focus time counts only while the user looks at the screen. A glance away counts if they look back before the alarm; time that ends in Distracted or Away does not.
+- The lock ends at 2 hours of focus, at midnight, or when the camera has been dead for 1 minute. It never blocks shutdown or sign-out.
+- Must stay: the five tabs (Focus, Tasks, Exercises, Reminders, Links), the menu bar (Mac) or tray (Windows) status, and all wording word for word (tasks, quiz, labels, messages).
+- Data lives on the computer (UserDefaults on the Mac, localStorage on Windows): ticked tasks, focus seconds per day, best quiz score, reminder time, camera calibration.
 
 ## Brand Commitments
 
@@ -37,7 +41,7 @@ A personal study companion tied to one specific roadmap (Google Cybersecurity Ce
 
 ## Evidence on Hand
 
-Real content only: roadmap tasks, quiz questions, roadmap dates and course links in `Sources/Data.swift` and `Sources/App.swift`. No logo or brand assets exist.
+Real content only: roadmap tasks, quiz questions, roadmap dates and course links in `Sources/Data.swift` and `Sources/App.swift`, copied in `windows/src/data.js`. No logo or brand assets exist.
 
 ## Product Principles
 

@@ -2,7 +2,7 @@
 import { FaceLandmarker, FilesetResolver } from "../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
 
 const { PHASES, LINKS, QUIZ, REMINDERS } = window.CyberData;
-const { DAILY_GOAL, FocusState, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = window.Logic;
+const { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = window.Logic;
 const api = window.api || { send() {}, on() {}, lockedToday: async () => false, isWindows: false }; // plain browser preview
 const $ = id => document.getElementById(id);
 const store = {
@@ -55,11 +55,11 @@ const ICONS = { Off: "\u263E", Focused: "\u25C9", Distracted: "\u26A0", Away: "?
 const COLORS = { Off: "var(--muted)", Focused: "var(--ok)", Distracted: "var(--warn)", Away: "var(--critical)" };
 const LEVEL_COLORS = { INFO: "var(--muted)", MED: "var(--warn)", HIGH: "var(--critical)" };
 
-const T = { status: "Off", banner: null, cameraError: null, events: [], since: null, today: secondsOn(new Date()) };
-let fsm, landmarker, stream, timer, lastPose = { yaw: 0, pitch: 0 };
+const T = { status: "Off", banner: null, cameraError: null, cameraLost: false, cameraSilent: 0, lockDay: null, events: [], since: null, today: secondsOn(new Date()) };
+let fsm, landmarker, stream, timer, watch, lastFrames, lastRetry, starting = false, lastPose = { yaw: 0, pitch: 0 };
 
 const lockOn = () => store.get("studyLock", true);
-const stopLocked = () => T.status !== "Off" && lockOn() && T.today < DAILY_GOAL;
+const stopLocked = () => lockHolds({ running: T.status !== "Off", lockOn: lockOn(), lockDay: T.lockDay, day: dayKey(new Date()), seconds: T.today, cameraSilent: T.cameraSilent });
 const unlockHint = () => `Stop unlocks after 2 h of focus today (${hoursMinutes(DAILY_GOAL - T.today)} left).`;
 
 function log(level, text) {
@@ -75,46 +75,97 @@ async function loadLandmarker() {
   });
 }
 
+const openCamera = () => navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+const closeCamera = () => { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $("video").srcObject = null; };
+
 async function start() {
-  T.cameraError = null;
+  if (starting || T.status !== "Off") return; // the tray and the button can both ask while the camera is still opening
+  starting = true;
+  T.cameraError = null; render();
+  try { await openSession(); } finally { starting = false; render(); }
+}
+
+async function openSession() {
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    stream = await openCamera();
   } catch (e) {
     T.cameraError = e.name === "NotFoundError" ? "No camera found."
+      : e.name === "NotReadableError" ? "The camera is in use by another app. Close that app and try again."
       : "Camera access is off. Turn it on in Settings > Privacy & security > Camera > Let desktop apps access your camera.";
-    return render();
+    return;
   }
   const video = $("video");
   try {
     video.srcObject = stream; await video.play();
     landmarker = landmarker || await loadLandmarker();
   } catch (e) {
-    stream.getTracks().forEach(t => t.stop());
+    closeCamera();
     T.cameraError = "Face tracking could not start: " + e.message;
-    return render();
+    return;
   }
   fsm = new FocusState();
   const b = store.get("baseline", null);
   if (b) { fsm.baselineYaw = b[0]; fsm.baselinePitch = b[1]; }
+  watch = new CameraWatch(Date.now() / 1000); lastFrames = -1;
+  T.cameraLost = false; T.cameraSilent = 0; T.today = secondsOn(new Date());
   T.status = "Focused"; T.since = new Date(); log("INFO", "Session started");
-  if (lockOn()) {
-    api.send("lock-config", { apps: store.get("allowedApps", Rules.defaultApps), sites: store.get("allowedSites", Rules.defaultSites) });
-    api.send("lock-start");
-    if (T.today < DAILY_GOAL) api.send("arm");
-  }
+  applyLock();
   timer = setInterval(tick, 250); // 4 checks a second is plenty
+}
+
+// Matches the study lock to its checkbox, when a session starts or the box is changed during one.
+function applyLock() {
+  if (!lockOn()) { api.send("lock-stop"); api.send("disarm"); return; }
+  T.lockDay = dayKey(new Date());
+  api.send("lock-config", { apps: store.get("allowedApps", Rules.defaultApps), sites: store.get("allowedSites", Rules.defaultSites) });
+  api.send("lock-start");
+  if (T.today < DAILY_GOAL) api.send("arm");
+}
+
+// No new frames: stop counting, say so once, and try to open the camera again every 5 s.
+function cameraLost(now) {
+  if (!T.cameraLost) {
+    T.cameraLost = true; T.status = "Away"; lastRetry = now;
+    T.cameraError = "The camera stopped working. Focus time is paused while CyberPath tries to reconnect. If it stays off for 1 minute, Stop unlocks.";
+    T.banner = null; log("HIGH", "Camera stopped"); fire("The camera stopped working. Focus time is paused.");
+  } else if (now - lastRetry >= 5) {
+    lastRetry = now; reconnect();
+  }
   render();
 }
 
+let reconnecting = false;
+async function reconnect() {
+  if (reconnecting) return;
+  reconnecting = true;
+  try {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    const fresh = await openCamera();
+    if (T.status === "Off") { fresh.getTracks().forEach(t => t.stop()); return; } // stopped meanwhile
+    stream = fresh; $("video").srcObject = stream; await $("video").play();
+    landmarker = landmarker || await loadLandmarker();
+  } catch {} // still gone; the next try is in 5 s
+  finally { reconnecting = false; }
+}
+
 function tick() {
-  const video = $("video");
-  if (video.readyState < 2) return;
-  const r = landmarker.detectForVideo(video, performance.now());
+  const video = $("video"), now = Date.now() / 1000;
+  let r = null;
+  const frames = video.getVideoPlaybackQuality().totalVideoFrames; // currentTime keeps running after a camera dies
+  if (landmarker && video.readyState >= 2 && frames !== lastFrames) {
+    lastFrames = frames;
+    try { r = landmarker.detectForVideo(video, performance.now()); watch.frame(now); }
+    catch (e) { console.error(e); landmarker = null; } // reconnect() loads a new one
+  }
+  T.cameraSilent = watch.silent(now);
+  if (T.cameraSilent >= CAMERA_LOST_AFTER) return cameraLost(now);
+  if (!r) return;
+  if (T.cameraLost) { T.cameraLost = false; T.cameraError = null; log("INFO", "Camera is back"); }
   let sample = null;
   const m = r.facialTransformationMatrixes && r.facialTransformationMatrixes[0];
   if (m) { lastPose = poseFromMatrix(m.data); sample = lastPose; }
   const before = fsm.focusedSeconds, prev = T.status;
-  const alert = fsm.update(sample, Date.now() / 1000);
+  const alert = fsm.update(sample, now);
   const k = dayKey(new Date());
   store.set(k, store.get(k, 0) + fsm.focusedSeconds - before);
   T.status = fsm.status;
@@ -133,9 +184,8 @@ function tick() {
 
 function stop() {
   clearInterval(timer);
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  $("video").srcObject = null;
-  T.status = "Off"; T.banner = null; T.since = null;
+  closeCamera();
+  T.status = "Off"; T.banner = null; T.since = null; T.cameraError = null; T.cameraLost = false;
   api.send("lock-stop"); api.send("disarm");
   render();
 }
@@ -151,9 +201,10 @@ $("toggle").onclick = toggle;
 $("calibrate").onclick = calibrate;
 $("testAlarm").onclick = klaxon;
 $("lockOn").checked = lockOn();
-$("lockOn").onchange = e => { store.set("studyLock", e.target.checked); render(); };
+$("lockOn").onchange = e => { store.set("studyLock", e.target.checked); if (T.status !== "Off") applyLock(); render(); };
 api.on("toggle", toggle);
 api.on("blocked", hint => { T.banner = hint; render(); });
+api.on("lock-problem", text => { T.banner = text; log("MED", text); render(); });
 api.on("lock-event", text => { T.banner = text; log("MED", text); fire(text); render(); });
 
 // Allowed apps and sites
@@ -191,13 +242,13 @@ function render() {
   $("statusWord").textContent = s; $("statusWord").style.color = running ? color : "#fff";
   $("statusPanel").classList.toggle("alarm", alarm);
   $("statusPanel").style.borderColor = alarm ? color : "";
-  $("hint").textContent = HINTS[s];
+  $("hint").textContent = T.cameraLost ? "Focus time is paused." : HINTS[s];
   const b = $("banner");
   b.hidden = !T.banner; b.textContent = T.banner ? (alarm ? "\u26D4 " : "") + T.banner : "";
   b.classList.toggle("alarm", alarm); b.style.background = alarm ? color : "";
   $("cameraError").hidden = !T.cameraError; $("cameraError").textContent = T.cameraError || "";
   $("toggle").textContent = running ? "Stop session" : "Start focus session";
-  $("toggle").disabled = locked;
+  $("toggle").disabled = locked || starting;
   $("calibrate").disabled = !running;
   $("unlockHint").hidden = !locked; $("unlockHint").textContent = unlockHint();
   $("todayFig").textContent = hoursMinutes(T.today);
@@ -295,6 +346,7 @@ function renderQuiz() {
 function renderReminders() {
   $("remindTime").value = store.get("remindTime", "19:00");
   $("dates").innerHTML = "";
+  showReminderState();
   for (const r of REMINDERS) {
     const row = document.createElement("div"); row.className = "date" + (r.date < new Date() ? " past" : "");
     const d = document.createElement("span"); d.className = "mono"; d.textContent = r.date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
@@ -302,13 +354,20 @@ function renderReminders() {
     row.append(d, t); $("dates").append(row);
   }
 }
+function showReminderState() {
+  const on = store.get("remindOn", false), future = REMINDERS.filter(r => r.date > new Date()).length;
+  $("remindOff").hidden = !on;
+  $("remindMsg").textContent = on ? `Reminders on: daily at ${store.get("remindTime", "19:00")} plus ${future} roadmap dates.` : "Reminders are off.";
+}
 $("remindOn").onclick = () => {
-  const time = $("remindTime").value || "19:00";
+  const time = $("remindTime").value || "19:00", now = new Date();
+  // Today's time has already passed: start tomorrow instead of firing right now.
+  if (now.toTimeString().slice(0, 5) >= time) store.set("lastDaily", dayKey(now));
   store.set("remindTime", time); store.set("remindOn", true);
   api.send("login-item", true);
-  const future = REMINDERS.filter(r => r.date > new Date()).length;
-  $("remindMsg").textContent = `Reminders on: daily at ${time} plus ${future} roadmap dates.`;
+  showReminderState();
 };
+$("remindOff").onclick = () => { store.set("remindOn", false); api.send("login-item", false); showReminderState(); };
 function checkReminders() {
   if (!store.get("remindOn", false)) return;
   const now = new Date(), today = dayKey(now);

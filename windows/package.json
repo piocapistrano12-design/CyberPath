@@ -8,6 +8,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node test.js",
+    "test:app": "electron test-app.js",
+    "test:lock": "electron test-app.js lock",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "build": {

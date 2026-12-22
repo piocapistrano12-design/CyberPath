@@ -7,6 +7,6 @@ contextBridge.exposeInMainWorld("api", {
   },
   lockedToday: () => ipcRenderer.invoke("locked-today"),
   on: (channel, fn) => {
-    if (["toggle", "blocked", "lock-event"].includes(channel)) ipcRenderer.on(channel, (_e, data) => fn(data));
+    if (["toggle", "blocked", "lock-event", "lock-problem"].includes(channel)) ipcRenderer.on(channel, (_e, data) => fn(data));
   },
 });

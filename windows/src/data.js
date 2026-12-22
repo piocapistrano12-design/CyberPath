@@ -3,7 +3,7 @@ const URLS = {
   google: "https://www.coursera.org/professional-certificates/google-cybersecurity",
   thmPricing: "https://tryhackme.com/pricing",
   thm: "https://tryhackme.com/",
-  isc2: "https://www.isc2.org/insights/2026/04/one-million-certified-cyber-conclusion",
+  isc2: "https://www.isc2.org/Landing/1MCC",
   ciscoIntro: "https://www.netacad.com/courses/introduction-to-cybersecurity",
   ciscoJunior: "https://www.credly.com/org/cisco/badge/junior-cybersecurity-analyst-career-path",
   ibm: "https://skillsbuild.org/",
@@ -11,11 +11,11 @@ const URLS = {
   centri: "https://www.centri.org/courses/blue-team-junior-analyst-pathway-bundle",
   attackiq: "https://www.academy.attackiq.com/",
   opswat: "https://www.opswatacademy.com/courses/introduction-to-cip",
-  qualys: "https://www.qualys.com/training/",
+  qualys: "https://academy.qualys.com/learn",
   grc: "https://grcmastery.teachable.com/courses/2151860",
   secplus: "https://www.comptia.org/en/certifications/security/v8/",
   secplusCost: "https://app.stationx.net/articles/comptia-security-plus-exam-cost",
-  messer: "https://www.professormesser.com/security-plus/sy0-701/sy0-701-video/sy0-701-comptia-security-plus-course/",
+  messer: "https://www.professormesser.com/sy0-801-certification-course/sy0-801-security-plus-course/",
   unixguy: "https://www.youtube.com/channel/UCthRsjtSd2ZTrfgjgnBXMPw/videos",
 };
 
@@ -26,7 +26,7 @@ const t = (id, title, url) => ({ id, title, url });
 const PHASES = [
   { id: "setup", title: "Set up", dates: "Before 31 Dec 2026", tasks: [
     t("setup.aid", "Apply for Coursera financial aid (Google Cybersecurity Certificate)", URLS.google),
-    t("setup.thm", "Make a free TryHackMe account (30% off Premium annual until 31 Dec)", URLS.thmPricing),
+    t("setup.thm", "Make a free TryHackMe account (30% off Premium annual until 31 Dec 2026)", URLS.thmPricing),
     t("setup.isc2", "Only if you hold an ISC2 CC exam code: sit the exam by 31 Dec 2026", URLS.isc2),
     t("setup.linkedin", "Set up LinkedIn: headline \"Aspiring SOC and GRC analyst\""),
   ]},
@@ -60,7 +60,7 @@ const PHASES = [
     t("p3.writeups", "Write up 3 investigations as incident reports on GitHub"),
   ]},
   { id: "p5", title: "Phase 5: CompTIA Security+ (SY0-801)", dates: "Sep–Oct 2027", tasks: [
-    t("p5.messer", "Professor Messer free videos (make sure they say SY0-801)", URLS.messer),
+    t("p5.messer", "Professor Messer free SY0-801 videos (check the course is complete)", URLS.messer),
     t("p5.practice", "Practice tests until well above the 750 pass mark"),
     t("p5.voucher", "Buy the voucher: Google discount or StationX ($373.15)", URLS.secplusCost),
     t("p5.exam", "Book and pass the exam", URLS.secplus),
