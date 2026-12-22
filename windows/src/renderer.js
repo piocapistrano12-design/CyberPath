@@ -50,7 +50,7 @@ const HINTS = {
   Focused: "You are at the screen. Focus time is counting.",
   Distracted: "Your head has been turned away for a while.",
   Away: "No one is in front of the camera. Focus time is paused.",
-  Break: "Alarms are off and focus time is paused. The study lock stays on.",
+  Break: "Alarms are off and focus time is paused.",
 };
 const ICONS = { Off: "\u263E", Focused: "\u25C9", Distracted: "\u26A0", Away: "?", Break: "\u2016" };
 const COLORS = { Off: "var(--muted)", Focused: "var(--ok)", Distracted: "var(--warn)", Away: "var(--critical)", Break: "var(--accent)" };
@@ -280,7 +280,7 @@ function render() {
   $("statusWord").textContent = s; $("statusWord").style.color = running ? color : "#fff";
   $("statusPanel").classList.toggle("alarm", alarm);
   $("statusPanel").style.borderColor = alarm ? color : "";
-  $("hint").textContent = T.cameraLost ? "Focus time is paused." : HINTS[s];
+  $("hint").textContent = T.cameraLost ? "Focus time is paused." : HINTS[s] + (s === "Break" && lockOn() ? " The study lock stays on." : "");
   const b = $("banner");
   b.hidden = !T.banner; b.textContent = T.banner ? (alarm ? "\u26D4 " : "") + T.banner : "";
   b.classList.toggle("alarm", alarm); b.style.background = alarm ? color : "";

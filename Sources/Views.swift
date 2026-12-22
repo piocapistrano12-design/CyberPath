@@ -187,7 +187,7 @@ struct FocusView: View {
         switch tracker.status {
         case .off: return "Start a session before you play a lesson video."
         case .present: return "You are at the screen. Focus time is counting."
-        case .onBreak: return "Alarms are off and focus time is paused. The study lock stays on."
+        case .onBreak: return "Alarms are off and focus time is paused." + (lockOn ? " The study lock stays on." : "")
         case .distracted: return "Your head has been turned away for a while."
         case .away: return "No one is in front of the camera. Focus time is paused."
         }
