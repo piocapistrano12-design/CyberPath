@@ -50,7 +50,7 @@ enum Theme {
     static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .monospaced) }
 
     static func color(_ p: Presence) -> Color {
-        switch p { case .off: return muted; case .present: return ok; case .distracted: return warn; case .away: return critical }
+        switch p { case .off: return muted; case .present: return ok; case .onBreak: return accent; case .distracted: return warn; case .away: return critical }
     }
     static func color(_ l: FocusEvent.Level) -> Color {
         switch l { case .info: return ok; case .medium: return warn; case .high: return critical }
@@ -143,6 +143,9 @@ struct WeekChart: View {
                 }
             }
             Text("One bar = 15 min. 8 bars = 2 h goal, green when met.").font(.body).foregroundStyle(Theme.muted)
+            let n = Stats.currentStreak(today: today)
+            Text(n > 0 ? "Streak: \(n) \(n == 1 ? "day" : "days") in a row with 2 h." : "Reach 2 h today to start a streak.")
+                .font(.body).foregroundStyle(Theme.muted)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Focus time for the last 7 days")
@@ -184,8 +187,25 @@ struct FocusView: View {
         switch tracker.status {
         case .off: return "Start a session before you play a lesson video."
         case .present: return "You are at the screen. Focus time is counting."
+        case .onBreak: return "Alarms are off and focus time is paused. The study lock stays on."
         case .distracted: return "Your head has been turned away for a while."
         case .away: return "No one is in front of the camera. Focus time is paused."
+        }
+    }
+
+    private func countdown(to end: Date) -> String {
+        let left = max(0, Int(end.timeIntervalSinceNow.rounded(.up)))
+        return "\(left / 60):" + String(format: "%02d", left % 60)
+    }
+
+    @ViewBuilder private var breakButton: some View {
+        if let end = tracker.breakEnd {
+            Button("End break (\(countdown(to: end)) left)") { tracker.endBreak() }
+        } else if Breaks.left(focused: tracker.sessionFocus, used: tracker.breaksUsed) > 0 {
+            Button("Take a 5 min break") { tracker.takeBreak() }.disabled(tracker.cameraLost)
+        } else {
+            let wait = Breaks.every * Double(tracker.breaksUsed + 1) - tracker.sessionFocus
+            Button("Break in \(Int((wait / 60).rounded(.up))) min of focus") {}.disabled(true)
         }
     }
 
@@ -226,14 +246,14 @@ struct FocusView: View {
                         .disabled(tracker.stopLocked || tracker.starting)
                         .keyboardShortcut(.defaultAction)
                         Button("Calibrate") { tracker.calibrate() }
-                            .disabled(!tracker.running)
+                            .disabled(!tracker.running || tracker.breakEnd != nil)
                             .help("Sit the way you study, look at the video, then press Calibrate.")
+                        if tracker.running { breakButton }
                     }
                     if tracker.stopLocked {
                         Text(tracker.unlockHint).font(.body).foregroundStyle(Theme.muted)
                         if let end = tracker.exitAt {
-                            let left = max(0, Int(end.timeIntervalSinceNow.rounded(.up)))
-                            Button("Keep studying (session ends in \(left / 60):\(String(format: "%02d", left % 60)))") { tracker.cancelExit() }
+                            Button("Keep studying (session ends in \(countdown(to: end)))") { tracker.cancelExit() }
                         } else {
                             Button("Emergency exit") { exiting = true }
                         }
@@ -407,7 +427,41 @@ struct MenuContent: View {
 
 // MARK: Tasks
 
+struct MoveProgressView: View {
+    @EnvironmentObject var tracker: FocusTracker
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = Progress.current.text
+    @State private var message = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Move your progress").font(.title2.bold())
+            Text("This text holds your ticked tasks, focus time and quiz results. Copy it, send it to yourself, and paste it here in CyberPath on the other device. You can also keep it as a backup.")
+                .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $text).font(.body.monospaced()).frame(height: 150).accessibilityLabel("Your progress")
+            if !message.isEmpty { Text(message).font(.body).foregroundStyle(.secondary) }
+            HStack {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    message = "Copied."
+                }
+                Button("Add the pasted progress") {
+                    if tracker.stopLocked { message = "Finish today's locked session first." } // pasted focus time would open the lock
+                    else if Progress.add(text) { message = "Added. Nothing you already had was removed." }
+                    else { message = "This is not CyberPath progress. Paste the whole text." }
+                }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+    }
+}
+
 struct RoadmapView: View {
+    @State private var moving = false
     @AppStorage("doneTasks") private var doneRaw = ""
 
     private var done: Set<String> { Set(doneRaw.split(separator: ",").map(String.init)) }
@@ -432,6 +486,7 @@ struct RoadmapView: View {
                         }
                     }
                     ProgressView(value: Double(count), total: Double(all.count)).tint(Theme.accent)
+                    Button("Move progress to another device…") { moving = true }
                 }
                 .padding(.vertical, 6)
             }
@@ -458,17 +513,32 @@ struct RoadmapView: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .sheet(isPresented: $moving) { MoveProgressView() }
     }
 }
 
 // MARK: Exercises
 
 struct QuizView: View {
-    @State private var order = Quiz.questions.shuffled()
+    @State private var order = Quiz.pick(missedOnly: false)
+    @State private var practice = false // only the questions missed before; does not change the best score
     @State private var index = 0
     @State private var picked: Int?
     @State private var score = 0
     @AppStorage("bestQuizScore") private var best = 0
+
+    private func start(missedOnly: Bool) {
+        practice = missedOnly
+        order = Quiz.pick(missedOnly: missedOnly)
+        index = 0
+        score = 0
+        picked = nil
+    }
+
+    @ViewBuilder private var practiceButton: some View {
+        let n = Quiz.missed.count
+        if n > 0 { Button("Practice missed questions (\(n))") { start(missedOnly: true) } }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -486,6 +556,7 @@ struct QuizView: View {
                         guard picked == nil else { return }
                         picked = i
                         if i == q.answer { score += 1 }
+                        Quiz.missed = Quiz.missed.filter { $0 != q.question } + (i == q.answer ? [] : [q.question])
                     } label: {
                         HStack {
                             Text(q.options[i])
@@ -510,18 +581,18 @@ struct QuizView: View {
                     Button("Next") {
                         picked = nil
                         index += 1
-                        if index == order.count { best = max(best, score) }
+                        if index == order.count, !practice { best = max(best, score) }
                     }
                     .keyboardShortcut(.defaultAction)
+                } else if index == 0, !practice {
+                    practiceButton
                 }
             } else {
                 Text("Done: \(score) of \(order.count) correct").font(.title.bold())
                 Text("Best score: \(best)").foregroundStyle(.secondary)
-                Button("Try again") {
-                    order = Quiz.questions.shuffled()
-                    index = 0
-                    score = 0
-                    picked = nil
+                HStack {
+                    Button("Try again") { start(missedOnly: false) }
+                    practiceButton
                 }
             }
             Spacer()

@@ -1,6 +1,6 @@
 // Self-checks for the pure logic. Run: npm test
 const assert = require("assert");
-const { FocusState, CameraWatch, lockHolds, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = require("./src/logic.js");
+const { FocusState, CameraWatch, lockHolds, breaksLeft, streak, mergeProgress, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = require("./src/logic.js");
 
 // Focus state machine: same cases as the Mac app's FocusState.selfTest.
 const s = new FocusState(); const alerts = [];
@@ -33,6 +33,21 @@ const flicker = feed([straight, ...Array.from({ length: 12 }, (_, i) => i % 2 ? 
 assert.strictEqual(flicker.status, "Distracted", "face flickering in and out while looking down");
 assert.strictEqual(feed([straight, ...fill(20, null), ...fill(5, down)]).status, "Focused", "8 s to settle after coming back");
 console.log("FocusState self-test passed");
+
+// Breaks, streak and moving progress.
+assert(breaksLeft(1499, 0) === 0 && breaksLeft(1500, 0) === 1 && breaksLeft(3100, 1) === 1 && breaksLeft(1500, 1) === 0);
+const rested = feed([...fill(11, straight), ...fill(3, null)]);
+rested.restart(400); rested.update(null, 401);
+assert(rested.status === "Focused" && rested.focusedSeconds === 10, "a break is not time away and adds nothing");
+const days = list => n => list[n] || 0;
+assert(streak(days([7200, 7200, 100, 7200])) === 2 && streak(days([10, 7200, 7200])) === 2 && streak(days([])) === 0);
+const mine = { app: "CyberPath", doneTasks: ["a"], focus: { "2026-12-20": 100, "2026-12-21": 50 }, bestQuizScore: 9, missedQuestions: ["q1"] };
+const known = { tasks: ["a", "b"], questions: ["q1", "q2"] };
+const other = { app: "CyberPath", doneTasks: ["b", "nonsense"], focus: { "2026-12-20": 40, "2026-12-21": 70, "2026-12-22": 1e9, x: 5 }, bestQuizScore: 12, missedQuestions: ["q2"] };
+assert.deepStrictEqual(mergeProgress(mine, JSON.stringify(other), known),
+  { app: "CyberPath", doneTasks: ["a", "b"], focus: { "2026-12-20": 100, "2026-12-21": 70 }, bestQuizScore: 12, missedQuestions: ["q1", "q2"] });
+assert(["", "hello", "{}", "null", '{"app":"Other"}', '{"app":"CyberPath","doneTasks":[],"focus":null}'].every(t => mergeProgress(mine, t, known) === null));
+console.log("Breaks, streak and progress self-test passed");
 
 // Camera failure and the lock's end.
 const w = new CameraWatch(0);

@@ -4,12 +4,13 @@ import UserNotifications
 import Vision
 
 enum Presence: String {
-    case off = "Off", present = "Focused", distracted = "Distracted", away = "Away"
+    case off = "Off", present = "Focused", onBreak = "Break", distracted = "Distracted", away = "Away"
 
     var symbol: String {
         switch self {
         case .off: return "moon.zzz"
         case .present: return "eye"
+        case .onBreak: return "pause"
         case .distracted: return "exclamationmark.triangle"
         case .away: return "person.fill.questionmark"
         }
@@ -38,6 +39,12 @@ struct FocusState {
     private var lookAwaySince: Date?
     private var lastAlert: Date?
     private var lastTick: Date?
+
+    /// Forgets what happened before a break, so its end does not count as time away.
+    mutating func restart(at now: Date) {
+        status = .present; pending = 0; turned = false; lastTick = now
+        noFaceSince = nil; lookAwaySince = nil; lastAlert = nil
+    }
 
     /// Feeds one camera sample. Returns an alert message when the user should be warned.
     mutating func update(_ sample: Sample, at now: Date) -> String? {
@@ -115,6 +122,10 @@ struct FocusState {
         precondition(feed(fill(11, straight) + fill(4, down) + [straight]).focusedSeconds == 15, "a 4 s glance counts")
         precondition(feed([straight] + (0..<12).map { $0 % 2 == 0 ? down : .noFace }).status == .distracted, "face flickering in and out while looking down")
         precondition(feed([straight] + fill(20, .noFace) + fill(5, down)).status == .present, "8 s to settle after coming back")
+        var rested = feed(fill(11, straight) + fill(3, .noFace))
+        rested.restart(at: t0 + 400)
+        _ = rested.update(.noFace, at: t0 + 401)
+        precondition(rested.status == .present && rested.focusedSeconds == 10, "a break is not time away and adds nothing")
         print("FocusState self-test passed")
     }
 }
@@ -133,6 +144,19 @@ struct CameraWatch {
         lastCheck = now
         return now.timeIntervalSince(lastFrame)
     }
+}
+
+/// Breaks: each 25 minutes of focus in a session earns one 5-minute break. The study lock stays on.
+enum Breaks {
+    static let every: TimeInterval = 25 * 60, length: TimeInterval = 5 * 60
+    static func left(focused: TimeInterval, used: Int) -> Int { Int(focused / every) - used }
+}
+
+/// Days in a row that reached the daily goal. Today only adds to it, so the streak is not lost before the day is over.
+func streak(_ secondsBack: (Int) -> TimeInterval) -> Int {
+    var n = secondsBack(0) >= dailyGoal ? 1 : 0, back = 1
+    while secondsBack(back) >= dailyGoal { n += 1; back += 1 }
+    return n
 }
 
 /// Emergency exit: typing the sentence starts a wait, then the session ends. Slow enough that it is never the easy way out.
@@ -167,6 +191,10 @@ func lockSelfTest() {
     precondition(!holds(silent: 60), "a dead camera unlocks Stop after 60 s")
     precondition(!holds(running: false) && !holds(on: false))
     precondition(EmergencyExit.confirmed(" i am ending my  study session early. ") && !EmergencyExit.confirmed("") && !EmergencyExit.confirmed("I am ending"))
+    precondition(Breaks.left(focused: 1499, used: 0) == 0 && Breaks.left(focused: 1500, used: 0) == 1)
+    precondition(Breaks.left(focused: 3100, used: 1) == 1 && Breaks.left(focused: 1500, used: 1) == 0)
+    func days(_ list: [Double]) -> (Int) -> Double { { $0 < list.count ? list[$0] : 0 } }
+    precondition(streak(days([7200, 7200, 100, 7200])) == 2 && streak(days([10, 7200, 7200])) == 2 && streak(days([])) == 0)
     print("Lock self-test passed")
 }
 
@@ -186,6 +214,17 @@ enum Stats {
         UserDefaults.standard.set(UserDefaults.standard.double(forKey: k) + seconds, forKey: k)
     }
     static func seconds(on day: Date) -> TimeInterval { UserDefaults.standard.double(forKey: key(day)) }
+    /// Every stored day, as "2026-12-21": seconds.
+    static func all() -> [String: Double] {
+        var days: [String: Double] = [:]
+        for (k, v) in UserDefaults.standard.dictionaryRepresentation() where k.hasPrefix("focus-") {
+            if let s = v as? Double { days[String(k.dropFirst(6))] = s.rounded() }
+        }
+        return days
+    }
+    static func currentStreak(today: TimeInterval) -> Int {
+        streak { $0 == 0 ? today : seconds(on: Calendar.current.date(byAdding: .day, value: -$0, to: Date())!) }
+    }
     static func lastSevenDays() -> TimeInterval {
         (0..<7).reduce(0) { $0 + seconds(on: Calendar.current.date(byAdding: .day, value: -$1, to: Date())!) }
     }
@@ -271,6 +310,10 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var timer: Timer?
     private var lockDay: String?
     @Published private(set) var exitAt: Date?
+    @Published private(set) var breakEnd: Date?
+    @Published private(set) var breaksUsed = 0
+    @Published private(set) var sessionFocus: TimeInterval = 0
+    private var paused = false           // touched only on `queue`
 
     func log(_ level: FocusEvent.Level, _ text: String) {
         events.insert(FocusEvent(level: level, text: text), at: 0)
@@ -331,7 +374,19 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
 
     private func everySecond() {
         guard running else { refreshTotals(); return } // a new day starts at 0 even if the app stayed open
-        let now = Date(), silent = watch.silent(now)
+        let now = Date()
+        if let end = breakEnd { // nobody has to be at the screen; the camera check starts fresh afterwards
+            watch = CameraWatch(now)
+            cameraSilent = 0
+            checkExit()
+            if now >= end {
+                endBreak()
+                banner = "Break is over. Back to the lesson."
+                Alerts.fire("Break is over. Back to the lesson.", harsh: false)
+            }
+            return
+        }
+        let silent = watch.silent(now)
         cameraSilent = silent
         checkExit()
         guard silent >= CameraWatch.lostAfter else { return }
@@ -347,6 +402,25 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             lastRetry = now
             queue.async { self.reopenCamera() }
         }
+    }
+
+    func takeBreak() {
+        guard running, breakEnd == nil, !cameraLost, Breaks.left(focused: sessionFocus, used: breaksUsed) > 0 else { return }
+        breaksUsed += 1
+        breakEnd = Date() + Breaks.length
+        status = .onBreak
+        banner = nil
+        log(.info, "Break started")
+        queue.async { self.paused = true }
+    }
+
+    func endBreak() {
+        guard breakEnd != nil else { return }
+        breakEnd = nil
+        status = .present
+        banner = nil
+        log(.info, "Break over")
+        queue.async { self.state.restart(at: Date()); self.paused = false }
     }
 
     func startExit() {
@@ -402,6 +476,7 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 self.lock.stop()
                 self.since = nil
                 self.exitAt = nil
+                self.breakEnd = nil
                 self.cameraError = nil
                 self.cameraLost = false
                 Self.disarmRelaunch()
@@ -457,6 +532,7 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             fresh.baselineYaw = b[0]; fresh.baselinePitch = b[1]
         }
         state = fresh
+        paused = false
         session.startRunning()
         DispatchQueue.main.async {
             self.activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Focus tracking")
@@ -464,6 +540,9 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             self.watch = CameraWatch(Date())
             self.cameraSilent = 0
             self.cameraLost = false
+            self.breakEnd = nil
+            self.breaksUsed = 0
+            self.sessionFocus = 0
             self.starting = false
             self.status = .present
             self.since = Date()
@@ -477,6 +556,7 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         guard now.timeIntervalSince(lastProcessed) >= 0.25, // 4 checks a second is plenty
               let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastProcessed = now
+        if paused { return }
 
         let request = VNDetectFaceRectanglesRequest()
         try? VNImageRequestHandler(cvPixelBuffer: pixels, options: [:]).perform([request])
@@ -493,11 +573,12 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         let before = state.focusedSeconds
         let alert = state.update(sample, at: now)
         Stats.add(state.focusedSeconds - before)
-        let newStatus = state.status
+        let newStatus = state.status, focused = state.focusedSeconds
 
         DispatchQueue.main.async {
-            guard self.status != .off else { return } // stopped while this frame was in flight
+            guard self.status != .off, self.breakEnd == nil else { return } // stopped or paused while this frame was in flight
             self.watch.frame(now)
+            self.sessionFocus = focused
             if self.cameraLost {
                 self.cameraLost = false
                 self.cameraSilent = 0

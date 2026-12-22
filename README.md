@@ -26,7 +26,7 @@ The limits for "looking away" (about 26° sideways, 20° up or down) have not be
 
 ![Tasks tab](docs/screenshots/tasks.png)
 
-**Exercises**: the 20-question practice quiz.
+**Exercises**: 20 questions at a time, picked from 40.
 
 ![Exercises tab](docs/screenshots/quiz.png)
 
@@ -42,9 +42,9 @@ The limits for "looking away" (about 26° sideways, 20° up or down) have not be
 
 | Tab | What it does |
 |---|---|
-| **Focus** | Starts a focus session. The camera checks your head pose four times a second and shows **Focused**, **Distracted** (head turned away or looking down at a phone for 8 s) or **Away** (no face for 10 s). A short glance away still counts as focus if you look back in time; time that ends in Distracted or Away never counts. Distracted and Away sound a klaxon alarm and show a notification. Includes a **Calibrate** button, a 2-hour daily goal, a 7-day bar chart, a 15-hour weekly goal and an event log. |
-| **Tasks** | The roadmap from easiest to hardest, as 34 tick-box tasks in 7 phases (Set up, Foundations, Google certificate, GRC Mastery, TryHackMe SOC Level 1, Security+, Job hunt), each with links to the courses. |
-| **Exercises** | A 20-question practice quiz: CIA triad, ports, phishing, Linux, SIEM, MFA, encryption, risk, NIST CSF, ISO 27001, SOC work, incident response, Windows event IDs. Keeps your best score. |
+| **Focus** | Starts a focus session. The camera checks your head pose four times a second and shows **Focused**, **Distracted** (head turned away or looking down at a phone for 8 s) or **Away** (no face for 10 s). A short glance away still counts as focus if you look back in time; time that ends in Distracted or Away never counts. Distracted and Away sound a klaxon alarm and show a notification. Includes a **Calibrate** button, a 2-hour daily goal, a 7-day bar chart, a 15-hour weekly goal, a streak of days that reached 2 hours, and an event log. Every 25 minutes of focus earns a 5-minute **break** with alarms off; the study lock stays on. |
+| **Tasks** | The roadmap from easiest to hardest, as 34 tick-box tasks in 7 phases (Set up, Foundations, Google certificate, GRC Mastery, TryHackMe SOC Level 1, Security+, Job hunt), each with links to the courses. **Move progress to another device…** copies your ticked tasks, focus time and quiz results as text, to paste into CyberPath on another computer or keep as a backup. |
+| **Exercises** | A practice quiz, 20 questions at a time from a set of 40: CIA triad, ports, phishing, Linux, SIEM, MFA, encryption, risk, NIST CSF, ISO 27001, SOC work, incident response, Windows event IDs. Keeps your best score and lets you practise only the questions you missed. |
 | **Reminders** | A daily study reminder at a time you choose, plus reminders for each roadmap date. You can turn them off again. |
 | **Links** | All course links: Google, TryHackMe, GRC Mastery, Security+, Professor Messer, Cisco, IBM, Fortinet, Centri, AttackIQ, OPSWAT, Qualys and UnixGuy. |
 
@@ -66,7 +66,7 @@ The camera runs only during a session. Frames are checked on your own computer a
 
 You need Windows 10 or 11 (64-bit) and a webcam.
 
-1. Open the [**Releases**](../../releases/latest) page and download **`CyberPath-Setup-1.0.1.exe`**.
+1. Open the [**Releases**](../../releases/latest) page and download **`CyberPath-Setup-1.1.0.exe`**.
 2. Run it. The app is not code-signed, so Windows SmartScreen may say *"Windows protected your PC"*. Click **More info**, then **Run anyway**.
 3. Choose an install folder and click **Install**. A desktop shortcut and a Start menu entry are created.
 4. Open **CyberPath** and click **Start focus session**.
@@ -92,7 +92,7 @@ npm run dist
 
 `npm run test:app` opens the app with a simulated camera and checks it. `npm run test:lock` does the same for the study lock: it opens Paint and your browsers and closes them again, so save your work first.
 
-The installer is written to `windows/dist/CyberPath-Setup-1.0.1.exe`. To run without installing, use `npm start`.
+The installer is written to `windows/dist/CyberPath-Setup-1.1.0.exe`. To run without installing, use `npm start`.
 
 GitHub Actions builds the installer automatically on a Windows machine whenever a version tag such as `v1.0.0` is pushed ([`.github/workflows/windows.yml`](.github/workflows/windows.yml)), and attaches it to the release.
 
@@ -138,6 +138,7 @@ CyberPath/
 │   ├── App.swift              app entry, quit lock, reminders
 │   ├── Data.swift             roadmap tasks, links and quiz questions
 │   ├── FocusTracker.swift     camera, head pose, focus state, klaxon, relaunch guard
+│   ├── Progress.swift         moves progress between devices, quiz rounds
 │   ├── StudyLock.swift        hides other apps and closes off-list browser tabs
 │   └── Views.swift            the five tabs and the menu bar status
 ├── build.sh                   builds the macOS app

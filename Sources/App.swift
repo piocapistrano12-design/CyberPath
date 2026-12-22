@@ -7,7 +7,7 @@ struct CyberPathApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     init() {
-        if CommandLine.arguments.contains("--selftest") { FocusState.selfTest(); lockSelfTest(); StudyRules.selfTest(); Klaxon.selfTest(); exit(0) }
+        if CommandLine.arguments.contains("--selftest") { FocusState.selfTest(); lockSelfTest(); Progress.selfTest(); StudyRules.selfTest(); Klaxon.selfTest(); exit(0) }
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
     }
 

@@ -18,6 +18,12 @@ class FocusState {
     this.noFaceSince = null; this.lookAwaySince = null; this.lastAlert = null; this.lastTick = null;
   }
 
+  // Forgets what happened before a break, so its end does not count as time away.
+  restart(now) {
+    this.status = "Focused"; this.pending = 0; this.turned = false; this.lastTick = now;
+    this.noFaceSince = null; this.lookAwaySince = null; this.lastAlert = null;
+  }
+
   // sample: null for no face, or {yaw, pitch} in radians. now: seconds. Returns an alert message or null.
   update(sample, now) {
     // Gaps over 2 s (PC asleep, camera stall) are not counted as focus time.
@@ -61,6 +67,32 @@ class CameraWatch {
 }
 const CAMERA_LOST_AFTER = 5;    // seconds without a frame before the session says the camera failed
 const CAMERA_UNLOCK_AFTER = 60; // then Stop unlocks, because 2 h can't be reached without a camera
+
+// Breaks: each 25 minutes of focus in a session earns one 5-minute break. The study lock stays on.
+const BREAK_EVERY = 25 * 60, BREAK_LENGTH = 5 * 60;
+const breaksLeft = (focused, used) => Math.floor(focused / BREAK_EVERY) - used;
+
+// Days in a row that reached the daily goal. Today only adds to it, so the streak is not lost before the day is over.
+function streak(secondsBack) { // secondsBack(n): focus n days ago
+  let n = secondsBack(0) >= DAILY_GOAL ? 1 : 0;
+  for (let back = 1; secondsBack(back) >= DAILY_GOAL; back++) n++;
+  return n;
+}
+
+// Joins progress from another device into this one's. Nothing is lost: ticked tasks add up, the higher number wins.
+// Returns null when the text is not a CyberPath export.
+function mergeProgress(mine, text, known) {
+  let p; try { p = JSON.parse(text); } catch { return null; }
+  if (!p || p.app !== "CyberPath" || !Array.isArray(p.doneTasks) || typeof p.focus !== "object" || !p.focus) return null;
+  const join = (a, b, valid) => [...new Set([...a, ...(Array.isArray(b) ? b : []).filter(x => valid.includes(x))])];
+  const focus = { ...mine.focus };
+  for (const [day, s] of Object.entries(p.focus))
+    if (/^\d{4}-\d\d-\d\d$/.test(day) && Number.isFinite(s) && s >= 0 && s <= 86400) focus[day] = Math.max(focus[day] || 0, s);
+  const best = Number.isInteger(p.bestQuizScore) && p.bestQuizScore <= QUIZ_ROUND ? p.bestQuizScore : 0;
+  return { app: "CyberPath", doneTasks: join(mine.doneTasks, p.doneTasks, known.tasks), focus,
+    bestQuizScore: Math.max(mine.bestQuizScore, best), missedQuestions: join(mine.missedQuestions, p.missedQuestions, known.questions) };
+}
+const QUIZ_ROUND = 20; // questions in one round
 
 // Emergency exit: typing the sentence starts a wait, then the session ends. Slow enough that it is never the easy way out.
 const EXIT_SENTENCE = "I am ending my study session early";
@@ -147,5 +179,5 @@ function hoursMinutes(seconds) {
   return `${Math.floor(m / 60)} h ${m % 60} m`;
 }
 
-const Logic = { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, EXIT_SENTENCE, EXIT_WAIT, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes };
+const Logic = { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, BREAK_EVERY, BREAK_LENGTH, breaksLeft, streak, mergeProgress, QUIZ_ROUND, EXIT_SENTENCE, EXIT_WAIT, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes };
 if (typeof module !== "undefined") module.exports = Logic; else window.Logic = Logic;

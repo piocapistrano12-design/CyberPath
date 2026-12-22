@@ -34,6 +34,7 @@
           <div class="row">
             <button class="primary" id="toggle">Start focus session</button>
             <button id="calibrate" disabled title="Sit the way you study, look at the video, then press Calibrate.">Calibrate</button>
+            <button id="break" hidden></button>
           </div>
           <p class="muted" id="unlockHint" hidden></p>
           <div class="row"><button id="emergency" hidden>Emergency exit</button></div>
@@ -62,6 +63,7 @@
           <div class="muted label">Last 7 days</div>
           <div id="week"></div>
           <p class="muted">One bar = 15 min. 8 bars = 2 h goal, green when met.</p>
+          <p class="muted" id="streak"></p>
         </div>
         <div class="panel" id="eventsPanel" hidden><div id="events"></div></div>
       </div>
@@ -73,6 +75,7 @@
     <div class="panel">
       <div class="row"><strong id="taskCount"></strong><span class="spacer"></span><span class="tag" id="nowTag"><i></i><b></b></span></div>
       <div class="bar"><i id="taskBar"></i></div>
+      <div class="row"><button id="moveProgress">Move progress to another device…</button></div>
     </div>
     <div id="phases"></div>
   </section>
@@ -106,6 +109,14 @@
   <p class="muted">Separate with commas. Subdomains count too. Tabs are checked in Chrome, Edge, Brave and Firefox.</p>
   <textarea id="sitesRaw" rows="6"></textarea>
   <div class="row"><button id="resetSites">Reset to course sites</button><span class="spacer"></span><button class="primary" id="doneAllowed">Done</button></div>
+</dialog>
+
+<dialog id="moveDialog">
+  <h2>Move your progress</h2>
+  <p class="muted">This text holds your ticked tasks, focus time and quiz results. Copy it, send it to yourself, and paste it here in CyberPath on the other device. You can also keep it as a backup.</p>
+  <p><textarea id="moveText" rows="8" aria-label="Your progress" spellcheck="false"></textarea></p>
+  <p class="muted" id="moveMsg" role="status"></p>
+  <div class="row"><button id="moveCopy">Copy</button><button id="moveImport">Add the pasted progress</button><span class="spacer"></span><button class="primary" id="moveDone">Done</button></div>
 </dialog>
 
 <dialog id="exitDialog">

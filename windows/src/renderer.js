@@ -2,7 +2,7 @@
 import { FaceLandmarker, FilesetResolver } from "../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
 
 const { PHASES, LINKS, QUIZ, REMINDERS } = window.CyberData;
-const { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, EXIT_SENTENCE, EXIT_WAIT, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = window.Logic;
+const { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, BREAK_EVERY, BREAK_LENGTH, breaksLeft, streak, mergeProgress, QUIZ_ROUND, EXIT_SENTENCE, EXIT_WAIT, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = window.Logic;
 const api = window.api || { send() {}, on() {}, lockedToday: async () => false, isWindows: false }; // plain browser preview
 const $ = id => document.getElementById(id);
 const store = {
@@ -50,12 +50,13 @@ const HINTS = {
   Focused: "You are at the screen. Focus time is counting.",
   Distracted: "Your head has been turned away for a while.",
   Away: "No one is in front of the camera. Focus time is paused.",
+  Break: "Alarms are off and focus time is paused. The study lock stays on.",
 };
-const ICONS = { Off: "\u263E", Focused: "\u25C9", Distracted: "\u26A0", Away: "?" };
-const COLORS = { Off: "var(--muted)", Focused: "var(--ok)", Distracted: "var(--warn)", Away: "var(--critical)" };
+const ICONS = { Off: "\u263E", Focused: "\u25C9", Distracted: "\u26A0", Away: "?", Break: "\u2016" };
+const COLORS = { Off: "var(--muted)", Focused: "var(--ok)", Distracted: "var(--warn)", Away: "var(--critical)", Break: "var(--accent)" };
 const LEVEL_COLORS = { INFO: "var(--muted)", MED: "var(--warn)", HIGH: "var(--critical)" };
 
-const T = { status: "Off", banner: null, cameraError: null, cameraLost: false, cameraSilent: 0, lockDay: null, exitAt: null, events: [], since: null, today: secondsOn(new Date()) };
+const T = { status: "Off", banner: null, cameraError: null, cameraLost: false, cameraSilent: 0, lockDay: null, exitAt: null, breakEnd: null, breaksUsed: 0, events: [], since: null, today: secondsOn(new Date()) };
 let fsm, landmarker, stream, timer, watch, lastFrames, lastRetry, starting = false, lastPose = { yaw: 0, pitch: 0 };
 
 const lockOn = () => store.get("studyLock", true);
@@ -107,6 +108,7 @@ async function openSession() {
   const b = store.get("baseline", null);
   if (b) { fsm.baselineYaw = b[0]; fsm.baselinePitch = b[1]; }
   watch = new CameraWatch(Date.now() / 1000); lastFrames = -1;
+  T.breakEnd = null; T.breaksUsed = 0;
   T.cameraLost = false; T.cameraSilent = 0; T.today = secondsOn(new Date());
   T.status = "Focused"; T.since = new Date(); log("INFO", "Session started");
   applyLock();
@@ -150,6 +152,11 @@ async function reconnect() {
 
 function tick() {
   const video = $("video"), now = Date.now() / 1000;
+  if (T.breakEnd) { // nobody has to be at the screen; the camera check starts fresh afterwards
+    watch = new CameraWatch(now); T.cameraSilent = 0;
+    if (now >= T.breakEnd) { endBreak(); T.banner = "Break is over. Back to the lesson."; fire(T.banner, false); }
+    return render();
+  }
   let r = null;
   const frames = video.getVideoPlaybackQuality().totalVideoFrames; // currentTime keeps running after a camera dies
   if (landmarker && video.readyState >= 2 && frames !== lastFrames) {
@@ -182,10 +189,20 @@ function tick() {
   render();
 }
 
+function takeBreak() {
+  if (T.breakEnd || T.cameraLost || !fsm || breaksLeft(fsm.focusedSeconds, T.breaksUsed) < 1) return;
+  T.breaksUsed++; T.breakEnd = Date.now() / 1000 + BREAK_LENGTH; T.status = "Break"; T.banner = null;
+  log("INFO", "Break started"); render();
+}
+function endBreak() {
+  T.breakEnd = null; T.status = "Focused"; T.banner = null;
+  fsm.restart(Date.now() / 1000); log("INFO", "Break over"); render();
+}
+
 function stop() {
   clearInterval(timer);
   closeCamera();
-  T.status = "Off"; T.banner = null; T.since = null; T.exitAt = null; T.cameraError = null; T.cameraLost = false;
+  T.status = "Off"; T.banner = null; T.since = null; T.exitAt = null; T.breakEnd = null; T.cameraError = null; T.cameraLost = false;
   api.send("lock-stop"); api.send("disarm");
   render();
 }
@@ -217,6 +234,7 @@ setInterval(() => {
 const toggle = () => { if (T.status === "Off") start(); else if (!stopLocked()) stop(); };
 $("toggle").onclick = toggle;
 $("calibrate").onclick = calibrate;
+$("break").onclick = () => T.breakEnd ? endBreak() : takeBreak();
 $("testAlarm").onclick = klaxon;
 $("lockOn").checked = lockOn();
 $("lockOn").onchange = e => { store.set("studyLock", e.target.checked); if (T.status !== "Off") applyLock(); render(); };
@@ -246,6 +264,8 @@ function renderWeek() {
     rows.push(`<div class="day ${n === 0 ? "today" : ""} ${s >= DAILY_GOAL ? "met" : ""}"><span>${d.toLocaleDateString([], { weekday: "short" })}</span><span class="bars">${bars}</span><span class="muted">${hoursMinutes(s)}</span></div>`);
   }
   $("week").innerHTML = rows.join("");
+  const n = streak(back => back === 0 ? T.today : secondsOn(daysAgo(back)));
+  $("streak").textContent = n ? `Streak: ${n} ${n === 1 ? "day" : "days"} in a row with 2 h.` : "Reach 2 h today to start a streak.";
 }
 
 function render() {
@@ -267,11 +287,20 @@ function render() {
   $("cameraError").hidden = !T.cameraError; $("cameraError").textContent = T.cameraError || "";
   $("toggle").textContent = running ? "Stop session" : "Start focus session";
   $("toggle").disabled = locked || starting;
-  $("calibrate").disabled = !running;
+  $("calibrate").disabled = !running || s === "Break";
+  const clock = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  $("break").hidden = !running;
+  if (running) {
+    const ready = breaksLeft(fsm.focusedSeconds, T.breaksUsed) > 0;
+    $("break").disabled = !T.breakEnd && (!ready || T.cameraLost);
+    $("break").textContent = T.breakEnd ? `End break (${clock(Math.max(0, Math.ceil(T.breakEnd - Date.now() / 1000)))} left)`
+      : ready ? "Take a 5 min break"
+      : `Break in ${Math.ceil((BREAK_EVERY * (T.breaksUsed + 1) - fsm.focusedSeconds) / 60)} min of focus`;
+  }
   $("unlockHint").hidden = !locked; $("unlockHint").textContent = unlockHint();
   const left = T.exitAt ? Math.max(0, Math.ceil((T.exitAt - Date.now()) / 1000)) : 0;
   $("emergency").hidden = !locked;
-  $("emergency").textContent = T.exitAt ? `Keep studying (session ends in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")})` : "Emergency exit";
+  $("emergency").textContent = T.exitAt ? `Keep studying (session ends in ${clock(left)})` : "Emergency exit";
   $("todayFig").textContent = hoursMinutes(T.today);
   $("todayBar").style.width = Math.min(100, T.today / DAILY_GOAL * 100) + "%";
   $("todayCap").textContent = T.today >= DAILY_GOAL ? "2 h daily goal reached" : `of your 2 h daily goal · ${hoursMinutes(DAILY_GOAL - T.today)} left`;
@@ -319,19 +348,56 @@ function renderTasks() {
   }
 }
 
+// ---------- Move progress ----------
+const missed = () => store.get("missedQuestions", []);
+function progress() {
+  const focus = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k.startsWith("focus-")) focus[k.slice(6)] = Math.round(store.get(k, 0));
+  }
+  return { app: "CyberPath", doneTasks: [...done()].sort(), focus, bestQuizScore: store.get("bestQuizScore", 0), missedQuestions: missed() };
+}
+$("moveProgress").onclick = () => {
+  $("moveText").value = JSON.stringify(progress()); $("moveMsg").textContent = ""; $("moveDialog").showModal();
+};
+$("moveCopy").onclick = () => { $("moveText").select(); document.execCommand("copy"); $("moveMsg").textContent = "Copied."; };
+$("moveImport").onclick = () => {
+  if (stopLocked()) { $("moveMsg").textContent = "Finish today's locked session first."; return; } // pasted focus time would open the lock
+  const p = mergeProgress(progress(), $("moveText").value, { tasks: PHASES.flatMap(x => x.tasks).map(x => x.id), questions: QUIZ.map(x => x.question) });
+  if (!p) { $("moveMsg").textContent = "This is not CyberPath progress. Paste the whole text."; return; }
+  store.set("doneTasks", p.doneTasks); store.set("bestQuizScore", p.bestQuizScore); store.set("missedQuestions", p.missedQuestions);
+  for (const [day, s] of Object.entries(p.focus)) store.set("focus-" + day, Math.max(s, store.get("focus-" + day, 0)));
+  T.today = secondsOn(new Date());
+  $("moveMsg").textContent = "Added. Nothing you already had was removed.";
+  renderTasks(); newQuiz(); render();
+};
+$("moveDone").onclick = () => $("moveDialog").close();
+
 // ---------- Exercises ----------
-let order, index, score, picked;
-function newQuiz() { order = QUIZ.map((_, i) => i).sort(() => Math.random() - 0.5); index = 0; score = 0; picked = null; renderQuiz(); }
+let order, index, score, picked, practice;
+// practiceMissed: only the questions answered wrong before. They don't change the best score.
+function newQuiz(practiceMissed = false) {
+  practice = practiceMissed;
+  const pool = practice ? QUIZ.filter(q => missed().includes(q.question)) : QUIZ;
+  order = pool.map(q => [Math.random(), q]).sort((a, b) => a[0] - b[0]).slice(0, QUIZ_ROUND).map(x => x[1]);
+  index = 0; score = 0; picked = null; renderQuiz();
+}
+function practiceButton() {
+  const b = document.createElement("button"); b.textContent = `Practice missed questions (${missed().length})`;
+  b.hidden = !missed().length; b.onclick = () => newQuiz(true);
+  return b;
+}
 function renderQuiz() {
   const box = $("quizBox"), best = store.get("bestQuizScore", 0);
   box.innerHTML = "";
   if (index >= order.length) {
     box.innerHTML = `<h2>Done: ${score} of ${order.length} correct</h2><p class="muted">Best score: ${best}</p>`;
-    const again = document.createElement("button"); again.className = "primary"; again.textContent = "Try again"; again.onclick = newQuiz;
-    const row = document.createElement("div"); row.className = "row"; row.append(again); box.append(row);
+    const again = document.createElement("button"); again.className = "primary"; again.textContent = "Try again"; again.onclick = () => newQuiz();
+    const row = document.createElement("div"); row.className = "row"; row.append(again, practiceButton()); box.append(row);
     return;
   }
-  const q = QUIZ[order[index]];
+  const q = order[index];
   const head = document.createElement("div"); head.className = "muted mono";
   head.textContent = `Question ${index + 1} of ${order.length} · Score ${score} · Best ${best}`;
   const bar = document.createElement("div"); bar.className = "bar"; bar.innerHTML = `<i style="width:${index / order.length * 100}%"></i>`;
@@ -348,7 +414,9 @@ function renderQuiz() {
     b.onclick = () => {
       picked = i;
       if (i === q.answer) score++;
-      if (score > best) store.set("bestQuizScore", score);
+      const m = missed().filter(x => x !== q.question);
+      store.set("missedQuestions", i === q.answer ? m : [...m, q.question]);
+      if (!practice && score > best) store.set("bestQuizScore", score);
       renderQuiz();
     };
     box.append(b);
@@ -359,6 +427,8 @@ function renderQuiz() {
     next.onclick = () => { index++; picked = null; renderQuiz(); };
     const row = document.createElement("div"); row.className = "row"; row.append(next);
     box.append(why, row);
+  } else if (index === 0 && !practice) {
+    const row = document.createElement("div"); row.className = "row"; row.append(practiceButton()); box.append(row);
   }
 }
 

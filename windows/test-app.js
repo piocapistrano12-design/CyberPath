@@ -52,6 +52,16 @@ async function run() {
   assert.strictEqual(await text("remindMsg"), "Reminders are off.");
   console.log("ok: reminders turn on and off");
 
+  // Progress from another device: added once it is valid, refused otherwise.
+  await click("moveProgress");
+  const own = await js(`document.getElementById("moveText").value`);
+  await js(`document.getElementById("moveText").value = "hello"; 0`); await click("moveImport");
+  assert(/not CyberPath progress/.test(await text("moveMsg")));
+  await js(`document.getElementById("moveText").value = ${JSON.stringify(JSON.stringify({ ...JSON.parse(own), doneTasks: ["setup.aid"], bestQuizScore: 7, missedQuestions: ["Which port does HTTPS use by default?"] }))}; 0`);
+  await click("moveImport"); await click("moveDone");
+  assert(/^1 of/.test(await text("taskCount")) && /Best 7/.test(await text("quizBox")) && /missed questions \(1\)/.test(await text("quizBox")));
+  console.log("ok: progress moves in, missed questions can be practised");
+
   // Two starts at once must open one camera.
   await js("window.opened = 0");
   await click("toggle"); win.webContents.send("toggle");
@@ -63,6 +73,17 @@ async function run() {
   win.close(); await sleep(500);
   assert(win.isVisible(), "a locked window stays open");
   console.log("ok: no time counted, close blocked");
+
+  await js("window.realUpdate = Logic.FocusState.prototype.update; Logic.FocusState.prototype.update = function () { this.focusedSeconds = 1500; return null; }; 0");
+  await until("25 minutes earn a break", async () => await text("break") === "Take a 5 min break");
+  await js("Logic.FocusState.prototype.update = window.realUpdate; 0");
+  await click("break");
+  await sleep(11500); // longer than the 10 s that would sound the alarm
+  assert.strictEqual(await text("statusWord"), "Break");
+  assert(await js(`document.getElementById("toggle").disabled`), "a break keeps the lock");
+  await click("break");
+  assert(/Break in \d+ min/.test(await text("break")));
+  await until("tracking resumes after the break", async () => await text("statusWord") === "Away");
 
   await click("emergency");
   const type = t => js(`{ const i = document.getElementById("exitText"); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event("input")); } document.getElementById("exitStart").disabled`);
