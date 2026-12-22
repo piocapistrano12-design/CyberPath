@@ -1,6 +1,6 @@
 // Self-checks for the pure logic. Run: npm test
 const assert = require("assert");
-const { FocusState, CameraWatch, lockHolds, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = require("./src/logic.js");
+const { FocusState, CameraWatch, lockHolds, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = require("./src/logic.js");
 
 // Focus state machine: same cases as the Mac app's FocusState.selfTest.
 const s = new FocusState(); const alerts = [];
@@ -46,6 +46,7 @@ assert(!lockHolds({ ...lock, day: "b", seconds: 0 }), "ends at midnight");
 assert(!lockHolds({ ...lock, seconds: 7200 }), "ends at 2 h");
 assert(lockHolds({ ...lock, cameraSilent: 59 }) && !lockHolds({ ...lock, cameraSilent: 60 }), "a dead camera unlocks Stop after 60 s");
 assert(!lockHolds({ ...lock, running: false }) && !lockHolds({ ...lock, lockOn: false }));
+assert(exitConfirmed(" i am ending my  study session early. ") && !exitConfirmed("") && !exitConfirmed("I am ending"));
 console.log("Lock self-test passed");
 
 // Study rules.

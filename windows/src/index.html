@@ -36,6 +36,7 @@
             <button id="calibrate" disabled title="Sit the way you study, look at the video, then press Calibrate.">Calibrate</button>
           </div>
           <p class="muted" id="unlockHint" hidden></p>
+          <div class="row"><button id="emergency" hidden>Emergency exit</button></div>
         </div>
         <div class="panel meters">
           <div class="meter"><div class="muted label">Today</div><div class="figure" id="todayFig">0 h 0 m</div>
@@ -105,6 +106,16 @@
   <p class="muted">Separate with commas. Subdomains count too. Tabs are checked in Chrome, Edge, Brave and Firefox.</p>
   <textarea id="sitesRaw" rows="6"></textarea>
   <div class="row"><button id="resetSites">Reset to course sites</button><span class="spacer"></span><button class="primary" id="doneAllowed">Done</button></div>
+</dialog>
+
+<dialog id="exitDialog">
+  <form method="dialog" id="exitForm">
+    <h2>Emergency exit</h2>
+    <p class="muted">Only for real emergencies. Type this sentence. The session then ends after 2 minutes, and you can still change your mind.</p>
+    <p><label for="exitText" id="exitSentence"></label></p>
+    <p><input type="text" id="exitText" autocomplete="off" spellcheck="false"></p>
+    <div class="row"><button type="button" id="exitCancel">Keep studying</button><span class="spacer"></span><button type="submit" class="primary" id="exitStart" disabled>End in 2 minutes</button></div>
+  </form>
 </dialog>
 
 <script src="data.js"></script>

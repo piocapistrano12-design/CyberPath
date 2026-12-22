@@ -62,6 +62,11 @@ class CameraWatch {
 const CAMERA_LOST_AFTER = 5;    // seconds without a frame before the session says the camera failed
 const CAMERA_UNLOCK_AFTER = 60; // then Stop unlocks, because 2 h can't be reached without a camera
 
+// Emergency exit: typing the sentence starts a wait, then the session ends. Slow enough that it is never the easy way out.
+const EXIT_SENTENCE = "I am ending my study session early";
+const EXIT_WAIT = 120; // seconds
+const exitConfirmed = typed => typed.trim().toLowerCase().replace(/\s+/g, " ").replace(/\.$/, "") === EXIT_SENTENCE.toLowerCase();
+
 // The lock belongs to the day it started, so it ends at midnight even though a new day's total starts at 0.
 function lockHolds({ running, lockOn, lockDay, day, seconds, cameraSilent }) {
   return running && lockOn && lockDay === day && seconds < DAILY_GOAL && cameraSilent < CAMERA_UNLOCK_AFTER;
@@ -142,5 +147,5 @@ function hoursMinutes(seconds) {
   return `${Math.floor(m / 60)} h ${m % 60} m`;
 }
 
-const Logic = { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, Rules, klaxonSamples, poseFromMatrix, hoursMinutes };
+const Logic = { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, EXIT_SENTENCE, EXIT_WAIT, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes };
 if (typeof module !== "undefined") module.exports = Logic; else window.Logic = Logic;

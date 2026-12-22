@@ -11,7 +11,7 @@ There are two versions with the same tabs and rules:
 
 | | Checked | Not checked yet |
 |---|---|---|
-| **Windows** | On every push, on a real Windows machine at GitHub: the app starts, tracks with a simulated camera, refuses to close while locked, minimizes a blocked app, and closes blocked tabs in the browsers installed there. | A real webcam and a real face, the installer on a home PC, notifications, reopening after Task Manager, starting with Windows. |
+| **Windows** | On every push, on a real Windows machine at GitHub: the app starts, tracks with a simulated camera, refuses to close while locked, minimizes a blocked app, and closes blocked tabs in Chrome, Edge and Firefox. Each release is also installed and opened there before it is published. | A real webcam and a real face, blocking Store apps, notifications, reopening after Task Manager, starting with Windows. |
 | **macOS** | Build and self-tests on every push. Hiding a blocked app was tried by hand. | A full 2-hour locked session from start to finish, and closing browser tabs. |
 
 The limits for "looking away" (about 26° sideways, 20° up or down) have not been measured against real people. Press **Calibrate** if you get false alarms.
@@ -54,7 +54,7 @@ The study lock is on by default. During a session it:
 
 - **Blocks other apps.** Any app not on your allowed list, Store apps included, is minimized as soon as it comes to the front. File Explorer, Settings, Task Manager and the taskbar always work.
 - **Blocks other sites.** A browser tab on a site not on your study list is closed. This works in Chrome, Edge, Brave and Firefox. Course sites, Google and lab IP addresses are allowed by default.
-- **Cannot be stopped early.** Stop session, Quit and closing the window are disabled until you reach 2 hours of focus that day. If CyberPath is killed from Task Manager, it reopens itself and continues the session. The lock ends at midnight, even in a session that is still running. If the camera stops working, CyberPath tries to reconnect, and Stop unlocks after 1 minute without it. The lock never blocks Windows from shutting down or signing out.
+- **Cannot be stopped early.** Stop session, Quit and closing the window are disabled until you reach 2 hours of focus that day. If CyberPath is killed from Task Manager, it reopens itself and continues the session. In an emergency, click **Emergency exit** and type the sentence it shows: the session ends 2 minutes later unless you change your mind. The lock ends at midnight, even in a session that is still running. If the camera stops working, CyberPath tries to reconnect, and Stop unlocks after 1 minute without it. The lock never blocks Windows from shutting down or signing out.
 
 To change the lists, use **Allowed apps and sites…** on the Focus tab before you start a session. You can also turn the study lock off there.
 
@@ -66,9 +66,7 @@ The camera runs only during a session. Frames are checked on your own computer a
 
 You need Windows 10 or 11 (64-bit) and a webcam.
 
-**Known problem in v1.0.0:** the study lock keeps you from stopping early, but it does not block other apps or sites. This is fixed in the source code and will be in the next release.
-
-1. Open the [**Releases**](../../releases/latest) page and download **`CyberPath-Setup-1.0.0.exe`**.
+1. Open the [**Releases**](../../releases/latest) page and download **`CyberPath-Setup-1.0.1.exe`**.
 2. Run it. The app is not code-signed, so Windows SmartScreen may say *"Windows protected your PC"*. Click **More info**, then **Run anyway**.
 3. Choose an install folder and click **Install**. A desktop shortcut and a Start menu entry are created.
 4. Open **CyberPath** and click **Start focus session**.
@@ -94,7 +92,7 @@ npm run dist
 
 `npm run test:app` opens the app with a simulated camera and checks it. `npm run test:lock` does the same for the study lock: it opens Paint and your browsers and closes them again, so save your work first.
 
-The installer is written to `windows/dist/CyberPath-Setup-1.0.0.exe`. To run without installing, use `npm start`.
+The installer is written to `windows/dist/CyberPath-Setup-1.0.1.exe`. To run without installing, use `npm start`.
 
 GitHub Actions builds the installer automatically on a Windows machine whenever a version tag such as `v1.0.0` is pushed ([`.github/workflows/windows.yml`](.github/workflows/windows.yml)), and attaches it to the release.
 

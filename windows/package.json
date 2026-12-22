@@ -1,6 +1,6 @@
 {
   "name": "cyberpath",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Cybersecurity study companion: roadmap, quiz, reminders and a camera focus tracker with a study lock.",
   "main": "src/main.js",
   "private": true,

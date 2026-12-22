@@ -64,6 +64,24 @@ async function run() {
   assert(win.isVisible(), "a locked window stays open");
   console.log("ok: no time counted, close blocked");
 
+  await click("emergency");
+  const type = t => js(`{ const i = document.getElementById("exitText"); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event("input")); } document.getElementById("exitStart").disabled`);
+  assert(await type("let me out"), "a wrong sentence does nothing");
+  assert(!await type("I am ending my study session early"));
+  await click("exitStart");
+  await until("emergency exit counts down", async () => /session ends in 1:/.test(await text("emergency")));
+  await click("emergency");
+  assert.strictEqual(await text("emergency"), "Emergency exit");
+  assert(await js(`document.getElementById("toggle").disabled`), "still locked after changing your mind");
+  await click("emergency"); await type("I am ending my study session early");
+  await js("window.realNow = Date.now; 0"); await click("exitStart");
+  await js("Date.now = () => window.realNow() + 121000; 0"); // skip the 2 minutes
+  await until("emergency exit ends the session", async () => await text("statusWord") === "Off");
+  await js("Date.now = window.realNow; 0");
+  assert(!fs.existsSync(path.join(app.getPath("userData"), "session-lock")), "nothing reopens the app after an emergency exit");
+  await click("toggle");
+  await until("a new session locks again", () => js(`!document.getElementById("emergency").hidden`));
+
   // Frames must keep coming while the window is minimized behind a lesson.
   win.minimize(); await sleep(8000);
   assert(!/Camera stopped/.test(await events()), "tracking continues while minimized");

@@ -135,6 +135,16 @@ struct CameraWatch {
     }
 }
 
+/// Emergency exit: typing the sentence starts a wait, then the session ends. Slow enough that it is never the easy way out.
+enum EmergencyExit {
+    static let sentence = "I am ending my study session early"
+    static let wait: TimeInterval = 120
+    static func confirmed(_ typed: String) -> Bool {
+        let words = typed.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return (words.hasSuffix(".") ? String(words.dropLast()) : words) == sentence.lowercased()
+    }
+}
+
 /// The lock belongs to the day it started, so it ends at midnight even though a new day's total starts at 0.
 func lockHolds(running: Bool, lockOn: Bool, lockDay: String?, day: String, seconds: TimeInterval, cameraSilent: TimeInterval) -> Bool {
     running && lockOn && lockDay == day && seconds < dailyGoal && cameraSilent < CameraWatch.unlockAfter
@@ -156,6 +166,7 @@ func lockSelfTest() {
     precondition(!holds(seconds: dailyGoal), "ends at 2 h")
     precondition(!holds(silent: 60), "a dead camera unlocks Stop after 60 s")
     precondition(!holds(running: false) && !holds(on: false))
+    precondition(EmergencyExit.confirmed(" i am ending my  study session early. ") && !EmergencyExit.confirmed("") && !EmergencyExit.confirmed("I am ending"))
     print("Lock self-test passed")
 }
 
@@ -259,6 +270,7 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var lastRetry = Date.distantPast
     private var timer: Timer?
     private var lockDay: String?
+    @Published private(set) var exitAt: Date?
 
     func log(_ level: FocusEvent.Level, _ text: String) {
         events.insert(FocusEvent(level: level, text: text), at: 0)
@@ -321,6 +333,7 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         guard running else { refreshTotals(); return } // a new day starts at 0 even if the app stayed open
         let now = Date(), silent = watch.silent(now)
         cameraSilent = silent
+        checkExit()
         guard silent >= CameraWatch.lostAfter else { return }
         if !cameraLost {
             cameraLost = true
@@ -334,6 +347,23 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             lastRetry = now
             queue.async { self.reopenCamera() }
         }
+    }
+
+    func startExit() {
+        guard stopLocked else { return }
+        exitAt = Date() + EmergencyExit.wait
+        log(.medium, "Emergency exit started")
+    }
+
+    func cancelExit() {
+        exitAt = nil
+        log(.info, "Emergency exit cancelled")
+    }
+
+    private func checkExit() {
+        guard let end = exitAt else { return }
+        if !stopLocked { exitAt = nil } // the lock ended by itself meanwhile
+        else if Date() >= end { exitAt = nil; log(.medium, "Session ended with the emergency exit"); stop() }
     }
 
     /// Matches the lock to its checkbox, when a session starts or the box is changed during one.
@@ -371,6 +401,7 @@ final class FocusTracker: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 self.banner = nil
                 self.lock.stop()
                 self.since = nil
+                self.exitAt = nil
                 self.cameraError = nil
                 self.cameraLost = false
                 Self.disarmRelaunch()

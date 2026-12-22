@@ -30,7 +30,7 @@ A personal study companion tied to one specific roadmap (Google Cybersecurity Ce
 - Windows: Electron app for Windows 10 and 11, with a PowerShell helper for the study lock and MediaPipe for head pose. Same tabs, wording and rules as the Mac app.
 - The roadmap, links, quiz and dates exist twice: `Sources/Data.swift` and `Sources/App.swift` for the Mac, `windows/src/data.js` for Windows. `npm test` in `windows/` fails when they differ. The focus and lock rules also exist twice (`Sources/FocusTracker.swift`, `Sources/StudyLock.swift` and `windows/src/logic.js`), each with its own self-test: change both.
 - Focus time counts only while the user looks at the screen. A glance away counts if they look back before the alarm; time that ends in Distracted or Away does not.
-- The lock ends at 2 hours of focus, at midnight, or when the camera has been dead for 1 minute. It never blocks shutdown or sign-out.
+- The lock ends at 2 hours of focus, at midnight, when the camera has been dead for 1 minute, or through Emergency exit (type a sentence, wait 2 minutes). It never blocks shutdown or sign-out.
 - Must stay: the five tabs (Focus, Tasks, Exercises, Reminders, Links), the menu bar (Mac) or tray (Windows) status, and all wording word for word (tasks, quiz, labels, messages).
 - Data lives on the computer (UserDefaults on the Mac, localStorage on Windows): ticked tasks, focus seconds per day, best quiz score, reminder time, camera calibration.
 

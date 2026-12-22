@@ -26,6 +26,18 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run dist
+      - name: Install it and open it
+        shell: powershell
+        run: |
+          $setup = (Get-ChildItem dist\CyberPath-Setup-*.exe)[0].FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" -Recurse -Filter CyberPath.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'CyberPath.exe was not installed' }
+          Start-Process $exe.FullName
+          Start-Sleep 15
+          $windows = Get-Process CyberPath -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'CyberPath'
+          if (-not $windows) { throw 'CyberPath did not open its window' }
+          Stop-Process -Name CyberPath -Force
       - uses: actions/upload-artifact@v4
         with:
           name: CyberPath-Windows

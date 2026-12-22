@@ -175,6 +175,7 @@ struct FocusView: View {
     @EnvironmentObject var tracker: FocusTracker
     @AppStorage("studyLock") private var lockOn = true
     @State private var editingAllowed = false
+    @State private var exiting = false
 
     private var color: Color { Theme.color(tracker.status) }
 
@@ -228,7 +229,15 @@ struct FocusView: View {
                             .disabled(!tracker.running)
                             .help("Sit the way you study, look at the video, then press Calibrate.")
                     }
-                    if tracker.stopLocked { Text(tracker.unlockHint).font(.body).foregroundStyle(Theme.muted) }
+                    if tracker.stopLocked {
+                        Text(tracker.unlockHint).font(.body).foregroundStyle(Theme.muted)
+                        if let end = tracker.exitAt {
+                            let left = max(0, Int(end.timeIntervalSinceNow.rounded(.up)))
+                            Button("Keep studying (session ends in \(left / 60):\(String(format: "%02d", left % 60)))") { tracker.cancelExit() }
+                        } else {
+                            Button("Emergency exit") { exiting = true }
+                        }
+                    }
                 }
                 Panel {
                     HStack(spacing: 20) {
@@ -287,6 +296,30 @@ struct FocusView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(BinaryField())
         .sheet(isPresented: $editingAllowed) { AllowedListView() }
+        .sheet(isPresented: $exiting) { EmergencyExitView() }
+    }
+}
+
+struct EmergencyExitView: View {
+    @EnvironmentObject var tracker: FocusTracker
+    @Environment(\.dismiss) private var dismiss
+    @State private var typed = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Emergency exit").font(.title2.bold())
+            Text("Only for real emergencies. Type this sentence. The session then ends after 2 minutes, and you can still change your mind.")
+                .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(EmergencyExit.sentence)
+            TextField("", text: $typed).textFieldStyle(.roundedBorder).accessibilityLabel(EmergencyExit.sentence)
+            HStack {
+                Button("Keep studying") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("End in 2 minutes") { tracker.startExit(); dismiss() }.disabled(!EmergencyExit.confirmed(typed))
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
     }
 }
 

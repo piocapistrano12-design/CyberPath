@@ -2,7 +2,7 @@
 import { FaceLandmarker, FilesetResolver } from "../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
 
 const { PHASES, LINKS, QUIZ, REMINDERS } = window.CyberData;
-const { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = window.Logic;
+const { DAILY_GOAL, CAMERA_LOST_AFTER, FocusState, CameraWatch, lockHolds, EXIT_SENTENCE, EXIT_WAIT, exitConfirmed, Rules, klaxonSamples, poseFromMatrix, hoursMinutes } = window.Logic;
 const api = window.api || { send() {}, on() {}, lockedToday: async () => false, isWindows: false }; // plain browser preview
 const $ = id => document.getElementById(id);
 const store = {
@@ -55,7 +55,7 @@ const ICONS = { Off: "\u263E", Focused: "\u25C9", Distracted: "\u26A0", Away: "?
 const COLORS = { Off: "var(--muted)", Focused: "var(--ok)", Distracted: "var(--warn)", Away: "var(--critical)" };
 const LEVEL_COLORS = { INFO: "var(--muted)", MED: "var(--warn)", HIGH: "var(--critical)" };
 
-const T = { status: "Off", banner: null, cameraError: null, cameraLost: false, cameraSilent: 0, lockDay: null, events: [], since: null, today: secondsOn(new Date()) };
+const T = { status: "Off", banner: null, cameraError: null, cameraLost: false, cameraSilent: 0, lockDay: null, exitAt: null, events: [], since: null, today: secondsOn(new Date()) };
 let fsm, landmarker, stream, timer, watch, lastFrames, lastRetry, starting = false, lastPose = { yaw: 0, pitch: 0 };
 
 const lockOn = () => store.get("studyLock", true);
@@ -185,7 +185,7 @@ function tick() {
 function stop() {
   clearInterval(timer);
   closeCamera();
-  T.status = "Off"; T.banner = null; T.since = null; T.cameraError = null; T.cameraLost = false;
+  T.status = "Off"; T.banner = null; T.since = null; T.exitAt = null; T.cameraError = null; T.cameraLost = false;
   api.send("lock-stop"); api.send("disarm");
   render();
 }
@@ -195,6 +195,24 @@ function calibrate() {
   if (fsm) { fsm.baselineYaw = lastPose.yaw; fsm.baselinePitch = lastPose.pitch; }
   T.banner = "Calibrated: this pose now counts as focused."; render();
 }
+
+// Emergency exit
+$("exitSentence").textContent = EXIT_SENTENCE;
+$("emergency").onclick = () => {
+  if (T.exitAt) { T.exitAt = null; log("INFO", "Emergency exit cancelled"); return render(); }
+  $("exitText").value = ""; $("exitStart").disabled = true; $("exitDialog").showModal();
+};
+$("exitText").oninput = () => { $("exitStart").disabled = !exitConfirmed($("exitText").value); };
+$("exitCancel").onclick = () => $("exitDialog").close();
+$("exitForm").onsubmit = () => {
+  if (!stopLocked() || !exitConfirmed($("exitText").value)) return;
+  T.exitAt = Date.now() + EXIT_WAIT * 1000; log("MED", "Emergency exit started"); render();
+};
+setInterval(() => {
+  if (!T.exitAt) return;
+  if (!stopLocked()) { T.exitAt = null; return render(); } // the lock ended by itself meanwhile
+  if (Date.now() >= T.exitAt) { log("MED", "Session ended with the emergency exit"); stop(); }
+}, 1000);
 
 const toggle = () => { if (T.status === "Off") start(); else if (!stopLocked()) stop(); };
 $("toggle").onclick = toggle;
@@ -251,6 +269,9 @@ function render() {
   $("toggle").disabled = locked || starting;
   $("calibrate").disabled = !running;
   $("unlockHint").hidden = !locked; $("unlockHint").textContent = unlockHint();
+  const left = T.exitAt ? Math.max(0, Math.ceil((T.exitAt - Date.now()) / 1000)) : 0;
+  $("emergency").hidden = !locked;
+  $("emergency").textContent = T.exitAt ? `Keep studying (session ends in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")})` : "Emergency exit";
   $("todayFig").textContent = hoursMinutes(T.today);
   $("todayBar").style.width = Math.min(100, T.today / DAILY_GOAL * 100) + "%";
   $("todayCap").textContent = T.today >= DAILY_GOAL ? "2 h daily goal reached" : `of your 2 h daily goal · ${hoursMinutes(DAILY_GOAL - T.today)} left`;
